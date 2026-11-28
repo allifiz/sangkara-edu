@@ -1,3 +1,4 @@
+import {useEffect,useRef,useId} from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmDialogProps {
@@ -17,6 +18,12 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const panel=useRef<HTMLDivElement>(null);
+  const cancel=useRef<HTMLButtonElement>(null);
+  const titleId=useId();
+  const descriptionId=useId();
+  const closeRef=useRef(onCancel);closeRef.current=onCancel;
+  useEffect(()=>{if(!open)return;const previous=document.activeElement as HTMLElement|null;cancel.current?.focus();const handler=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();closeRef.current();}if(e.key==='Tab'){const nodes=Array.from(panel.current?.querySelectorAll<HTMLElement>('button:not([disabled]),[href],input:not([disabled]),[tabindex="0"]')??[]);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};document.addEventListener('keydown',handler);return()=>{document.removeEventListener('keydown',handler);previous?.focus();};},[open]);
   if (!open) return null;
 
   return (
@@ -25,20 +32,22 @@ export function ConfirmDialog({
       onClick={onCancel}
     >
       <div
+        ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
-        className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 shadow-xl"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className="se-confirm-panel bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5" />
             <div>
-              <h2 id="confirm-dialog-title" className="text-base font-semibold text-slate-900">
+              <h2 id={titleId} className="text-base font-semibold text-slate-900">
                 {title}
               </h2>
-              <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{description}</p>
+              <p id={descriptionId} className="text-sm text-slate-600 mt-1.5 leading-relaxed">{description}</p>
             </div>
           </div>
           <button
@@ -54,6 +63,7 @@ export function ConfirmDialog({
         <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
+            ref={cancel}
             onClick={onCancel}
             className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
           >

@@ -286,6 +286,8 @@ export function InternalLayout() {
   const canSwitchRoles = false;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moduleSearch, setModuleSearch] = useState('');
+  useEffect(()=>{if(!mobileMenuOpen)return;const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setMobileMenuOpen(false);};window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);},[mobileMenuOpen]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [idCardOpen, setIdCardOpen] = useState(false);
@@ -630,13 +632,15 @@ export function InternalLayout() {
         </button>
       </div>
 
+      <div className="se-nav-search"><label  className="sr-only">Cari modul</label><input aria-label="Cari modul" placeholder="Cari modul…" value={moduleSearch} onChange={e=>setModuleSearch(e.target.value)}/>{moduleSearch&&<button type="button" aria-label="Hapus pencarian modul" onClick={()=>setModuleSearch('')}><X size={14}/></button>}</div>
       {/* Navigation Groups */}
       <nav
         aria-label="Navigasi sistem manajemen sekolah"
         className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
       >
+        {moduleSearch && !NAV_GROUPS.some(g=>g.items.some(item=>item.roles.includes(activeRole)&&(item.label+' '+g.label).toLowerCase().includes(moduleSearch.trim().toLowerCase())))&&<p className="se-nav-empty">Tidak ada modul yang cocok.</p>}
         {NAV_GROUPS.map((group) => {
-          const visibleItems = group.items.filter((item) => item.roles.includes(activeRole));
+          const visibleItems = group.items.filter((item) => item.roles.includes(activeRole) && (item.label+' '+group.label).toLowerCase().includes(moduleSearch.trim().toLowerCase()));
           if (visibleItems.length === 0) return null;
 
           return (
@@ -653,6 +657,7 @@ export function InternalLayout() {
                       type="button"
                       onClick={() => {
                         setActiveTab(item.id);
+                        setModuleSearch('');
                         setMobileMenuOpen(false);
                       }}
                       className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
@@ -743,7 +748,7 @@ export function InternalLayout() {
           className="fixed inset-0 z-50 bg-slate-950/40 lg:hidden flex no-print"
           onClick={() => setMobileMenuOpen(false)}
         >
-          <div className="w-64 max-w-[82vw] h-full" onClick={(e) => e.stopPropagation()}>
+          <div className="se-mobile-drawer w-64 max-w-[82vw] h-full" onClick={(e) => e.stopPropagation()}>
             {sidebarContent}
           </div>
         </div>
@@ -976,7 +981,7 @@ export function InternalLayout() {
         {/* Active Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
           {activeTab !== 'dashboard' && <ModuleContextBar tab={activeTab} title={TAB_TITLES[activeTab]} academicYear={academicCycle.academicYear} onHome={()=>setActiveTab('dashboard')}/>}
-          <div className="se-module-content" data-module={activeTab}>{renderContent()}</div>
+          <div key={activeTab} className="se-module-content se-module-enter" data-module={activeTab}>{renderContent()}</div>
         </main>
       </div>
 

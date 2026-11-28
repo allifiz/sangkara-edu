@@ -1,4 +1,4 @@
-import { CheckCircle2, Info, X } from 'lucide-react';
+import { CheckCircle2, Info, X, AlertTriangle } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 
 export function ToastContainer() {
@@ -14,9 +14,10 @@ export function ToastContainer() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto bg-[#1C1917] text-[#FBF9F5] border border-white/10 rounded-lg px-4 py-3 shadow-lg flex items-start gap-3 transition-all duration-200"
+          data-tone={toast.tone}
+          className="se-toast pointer-events-auto bg-[#1C1917] text-[#FBF9F5] border border-white/10 rounded-lg px-4 py-3 shadow-lg flex items-start gap-3 transition-all duration-200"
         >
-          {toast.tone === 'default' ? (
+          {toast.tone === 'warning' || toast.tone === 'error' ? (<AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />) : toast.tone === 'default' ? (
             <Info className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
           ) : (
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
