@@ -282,7 +282,7 @@ export function InternalLayout() {
   const schoolName = tenantSchool?.name ?? 'SMA Cendekia Nusantara';
   const schoolAccent = tenantSchool?.accentColor ?? '#1E3A8A';
   const isImpersonating = tenantSession?.mode === 'impersonation';
-  const canSwitchRoles = !tenantSession || isImpersonating || tenantSession.role === 'admin';
+  const canSwitchRoles = false;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);

@@ -4,8 +4,8 @@ export type SchoolLevel = 'SMA' | 'SMK' | 'MA';
 export type SchoolAccountRole = 'admin' | 'teacher' | 'student' | 'parent';
 
 export interface SchoolAdminSummary {
-  id: number;
-  schoolId: number;
+  id: string;
+  schoolId: string;
   fullName: string;
   email: string;
   role: SchoolAccountRole;
@@ -15,7 +15,7 @@ export interface SchoolAdminSummary {
 }
 
 export interface SchoolTenantProfile {
-  id: number;
+  id: string;
   slug: string;
   name: string;
   level: SchoolLevel;
@@ -37,7 +37,7 @@ export interface SchoolTenantProfile {
 }
 
 export interface PlatformAuditLogItem {
-  id: number;
+  id: string;
   actorEmail: string;
   action: string;
   targetSchoolName: string;
@@ -63,7 +63,7 @@ export interface TenantSession {
   token: string;
   mode: 'school_admin' | 'impersonation';
   role: SchoolAccountRole;
-  schoolId: number;
+  schoolId: string;
   schoolSlug: string;
   schoolName: string;
   adminName: string;

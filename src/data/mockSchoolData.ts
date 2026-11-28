@@ -13,11 +13,11 @@ import type {
 } from '../types/school.ts';
 
 export const SCHOOL_IMAGES = {
-  heroCourtyard: '/src/assets/images/hero_campus_courtyard_1795667855466.jpg',
-  scienceLab: '/src/assets/images/article_science_lab_1795667856333.jpg',
-  greenGarden: '/src/assets/images/article_green_garden_1795667856589.jpg',
-  schoolLibrary: '/src/assets/images/article_school_library_1795667858950.jpg',
-  artsPerformance: '/src/assets/images/article_arts_performance_1795667858151.jpg',
+  heroCourtyard: 'https://raw.githubusercontent.com/allifiz/sangkara-education/1d46d803fabd7a2fc9b0a9920a858133791a7c80/src/assets/images/hero_campus_courtyard_1795667855466.jpg',
+  scienceLab: 'https://raw.githubusercontent.com/allifiz/sangkara-education/1d46d803fabd7a2fc9b0a9920a858133791a7c80/src/assets/images/article_science_lab_1795667856333.jpg',
+  greenGarden: 'https://raw.githubusercontent.com/allifiz/sangkara-education/1d46d803fabd7a2fc9b0a9920a858133791a7c80/src/assets/images/article_green_garden_1795667856589.jpg',
+  schoolLibrary: 'https://raw.githubusercontent.com/allifiz/sangkara-education/1d46d803fabd7a2fc9b0a9920a858133791a7c80/src/assets/images/article_school_library_1795667858950.jpg',
+  artsPerformance: 'https://raw.githubusercontent.com/allifiz/sangkara-education/1d46d803fabd7a2fc9b0a9920a858133791a7c80/src/assets/images/article_arts_performance_1795667858151.jpg',
 } as const;
 
 export const TODAY_ISO = '2026-11-25';

@@ -438,7 +438,8 @@ export function SchoolProvider({
       : loadPersistedState()
   );
   const [portalMode, setPortalModeRaw] = useState<PortalMode>(initialPortalMode);
-  const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
+  const [activeRole] = useState<UserRole>(initialRole);
+  const setActiveRole = (_role: UserRole) => {};
   const [activeTab, setActiveTab] = useState<InternalTab>('dashboard');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);

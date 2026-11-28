@@ -6,12 +6,13 @@ import {z,ZodError} from 'zod';
 import {randomUUID} from 'node:crypto';
 import {eq,and,gt,count} from 'drizzle-orm';
 import {db} from './db.js';
-import {schools,users,sessions,students,audit} from './schema.js';
+import {schools,users,sessions,students,audit,moduleStates} from './schema.js';
 import {token,digest,hashPassword,verifyPassword,dummyHash,initialPassword} from './security.js';
 import {planQuotas,provision,prepareTenant} from './tenants.js';
+import {registerSuite} from './suite.js';
 export const app=express();
 app.disable('x-powered-by');
-app.use(helmet(),express.json({limit:'64kb'}),cookieParser());
+app.use(helmet(),express.json({limit:'2mb'}),cookieParser());
 const production=process.env.NODE_ENV==='production';
 const origins=new Set([process.env.APP_ORIGIN,...(process.env.VERCEL==='1'?[process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL,process.env.VERCEL_PROJECT_PRODUCTION_URL].filter(Boolean).map(host=>'https://'+host):[])].filter(Boolean));
 if(!origins.size)throw new Error('APP_ORIGIN required');
@@ -134,11 +135,13 @@ app.get('/api/tenant/students',auth,ready,tenant,async(req,res)=>res.json({schoo
 app.post('/api/tenant/students',auth,ready,tenant,async(req,res)=>{
  const input=z.object({number:z.string().trim().min(1).max(50),name:z.string().trim().min(2).max(150),className:z.string().trim().min(1).max(50)}).strict().parse(req.body),schoolId=req.school.id;
  const student=await db.transaction(async tx=>{
+ const [suite]=await tx.select().from(moduleStates).where(and(eq(moduleStates.schoolId,schoolId),eq(moduleStates.key,'edu:students')));if(suite)throw fail(409,'Gunakan direktori siswa Sangkara Edu');
  const [s]=await tx.select().from(schools).where(eq(schools.id,schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan ditangguhkan');
  const [n]=await tx.select({n:count()}).from(students).where(eq(students.schoolId,schoolId));if(n.n>=s.quota)throw fail(409,'Kuota siswa penuh');
  const [existing]=await tx.select({id:students.id}).from(students).where(and(eq(students.schoolId,schoolId),eq(students.number,input.number)));if(existing)throw fail(409,'Nomor siswa sudah digunakan');
  const record={id:randomUUID(),schoolId,...input,createdAt:Date.now()};await tx.insert(students).values(record);await log(tx,req.identity.user.id,schoolId,'STUDENT_CREATED');return record;
  });res.status(201).json(student);
 });
+registerSuite(app,{auth,ready,superadmin,tenant,fail,log});
 app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint tidak ditemukan'}));
 app.use((err,req,res,next)=>{if(res.headersSent)return next(err);if(err instanceof ZodError)return res.status(400).json({error:'Data tidak valid',issues:err.issues.map(i=>({path:i.path,message:i.message}))});if(err.status&&err.status<500)return res.status(err.status).json({error:err.message});console.error('API error',err.code??err.name);res.status(500).json({error:'Terjadi kesalahan server'});});

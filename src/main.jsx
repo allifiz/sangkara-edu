@@ -1,34 +1,78 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useState,useRef,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
-import './style.css';
-const api=async(path,method='GET',body)=>{
+import {SchoolProvider,useSchool} from './context/SchoolContext';
+import {SaasContext} from './context/SaasContext';
+import {SuperadminConsole} from './components/saas/SuperadminConsole';
+import {InternalLayout} from './components/internal/InternalLayout';
+import {ToastContainer} from './components/common/ToastContainer';
+import {PublicSchool,RolePortal,Billing,AccountPanel,Gateway,PasswordForm} from './suite-ui.jsx';
+import './index.css';
+import './suite.css';
+export async function api(path,method='GET',body){
  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
- const data=await res.json();if(!res.ok)throw new Error(data.error||'Permintaan gagal');return data;
-};
-const slug=new URLSearchParams(location.search).get('school');
-const fields=e=>Object.fromEntries(new FormData(e.currentTarget));
-function App(){
- const [session,setSession]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[schools,setSchools]=useState([]),[publicSchool,setPublicSchool]=useState(null),[workspace,setWorkspace]=useState(null),[credentials,setCredentials]=useState(null),[creating,setCreating]=useState(false),[busy,setBusy]=useState(false);
- const refresh=async()=>{try{setSession(await api('/auth/me'));}catch{setSession(null);}finally{setLoading(false);}};
- useEffect(()=>{refresh();api('/public/schools').then(setSchools).catch(()=>{});if(slug)api('/public/schools/'+encodeURIComponent(slug)).then(setPublicSchool).catch(e=>setError(e.message));},[]);
- const isSuper=session?.user.role==='SUPERADMIN'&&!session.impersonatedSchoolId;
- const fetchData=async()=>{if(!session||session.user.mustChange)return;if(isSuper)setSchools(await api('/superadmin/schools'));else {setWorkspace(null);setWorkspace(await api('/tenant/students'));}};
- useEffect(()=>{fetchData().catch(e=>setError(e.message));},[session]);
- const run=async(fn)=>{setError('');setNotice('');setBusy(true);try{await fn();}catch(e){setError(e.message);}finally{setBusy(false);}};
- const submit=(fn)=>e=>{e.preventDefault();const data=fields(e);run(()=>fn(data));};
- const action=(path,method='POST',body)=>run(async()=>{await api(path,method,body);await refresh();});
- const logout=()=>run(async()=>{await api('/auth/logout','POST');setSession(null);setWorkspace(null);setCredentials(null);setSchools(await api('/public/schools'));});
- const title=publicSchool&&!session?publicSchool.name:'Sangkara Edu';
- return <><header><a href="/" className="brand"><span className="mark">S</span><span>Sangkara Edu<small>SANGKARA KARYA</small></span></a>{session&&<div className="header-actions"><span>{session.user.name}</span><button className="secondary" onClick={logout} disabled={busy}>Keluar</button></div>}</header><main>
- {error&&<div role="alert" className="error">{error}</div>}{notice&&<div role="status" className="notice">{notice}</div>}
- {loading?<p>Memuat...</p>:!session?<div className="gateway"><section style={{'--accent':publicSchool?.accent||'#1e3a8a'}}><p className="eyebrow">PLATFORM MANAJEMEN SEKOLAH</p><h1>{title}</h1><p className="lead">{publicSchool?publicSchool.address:'Satu ruang kerja untuk pengelolaan institusi pendidikan.'}</p>{!publicSchool&&<><h2>Sekolah aktif</h2>{schools.length?schools.map(s=><a className="school-link" key={s.slug} href={'/?school='+s.slug}>{s.name} <span>{s.level}</span></a>):<p>Belum ada sekolah aktif.</p>}</>}</section><form className="panel" onSubmit={submit(async data=>{setSession(await api('/auth/login','POST',data));})}><h2>Masuk ke portal</h2><p>Gunakan akun resmi sekolah atau platform.</p><Field label="Email" name="email" type="email"/><Field label="Kata sandi" name="password" type="password"/><button disabled={busy}>Masuk</button></form></div>
- :session.user.mustChange?<form className="panel narrow" onSubmit={submit(async data=>{await api('/auth/change-password','POST',data);setSession(null);setWorkspace(null);setSchools(await api('/public/schools'));setNotice('Kata sandi diperbarui. Silakan masuk kembali.');})}><h2>Ubah kata sandi awal</h2><Field label="Kata sandi saat ini" name="currentPassword" type="password"/><Field label="Kata sandi baru (minimal 16 karakter)" name="newPassword" type="password" minLength={16}/><button disabled={busy}>Simpan</button></form>
- :isSuper?<><div className="page-heading"><div><p className="eyebrow">PLATFORM / SUPERADMIN</p><h1>Manajemen sekolah</h1><p>Kelola tenant dan kapasitas layanan.</p></div><button onClick={()=>setCreating(!creating)}>{creating?'Tutup formulir':'+ Tambah sekolah'}</button></div><div className="stats">{[['Total sekolah',schools.length],['Aktif',schools.filter(s=>s.status==='ACTIVE').length],['Trial',schools.filter(s=>s.status==='TRIAL').length],['Suspended',schools.filter(s=>s.status==='SUSPENDED').length]].map(([label,n])=><div className="panel" key={label}><small>{label}</small><strong>{n}</strong></div>)}</div>
- {creating&&<form className="panel form-grid" onSubmit={submit(async d=>{if(d.quota)d.quota=Number(d.quota);else delete d.quota;const result=await api('/superadmin/schools','POST',d);setCredentials({...result.credentials,url:location.origin+'/?school='+result.school.slug});setCreating(false);await fetchData();})}><h2>Tambah sekolah</h2><Field label="Nama sekolah" name="name"/><Field label="Slug" name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*"/><Field label="Jenjang" name="level"/><Field label="Alamat" name="address"/><Field label="Email institusi" name="email" type="email"/><Field label="Warna aksen" name="accent" type="color" defaultValue="#1e3a8a"/><label>Paket<select name="plan"><option>Starter</option><option>Pro</option><option>Enterprise</option></select></label><Field label="Kuota khusus (opsional)" name="quota" type="number" min={1} required={false}/><Field label="Nama admin" name="adminName"/><Field label="Email admin" name="adminEmail" type="email"/><button disabled={busy}>Buat sekolah</button></form>}
- <section className="panel table-wrap"><table><thead><tr><th>Sekolah</th><th>Paket / Kuota</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{schools.map(s=><tr key={s.id}><td><strong>{s.name}</strong><br/><a href={'/?school='+s.slug} target="_blank" rel="noreferrer">{s.slug}</a></td><td>{s.plan} / {s.quota}</td><td><span className={'status '+s.status}>{s.status}</span></td><td><div className="actions"><button className="secondary" disabled={busy||s.status==='SUSPENDED'} onClick={()=>action('/superadmin/schools/'+s.id+'/impersonate')}>Impersonasi</button><button className="secondary" disabled={busy} onClick={()=>{if(confirm('Reset sandi admin dan cabut sesi lama?'))run(async()=>{const r=await api('/superadmin/schools/'+s.id+'/reset-password','POST');setCredentials(r.credentials);});}}>Reset sandi</button><button className="secondary" disabled={busy} onClick={()=>{if(confirm('Ubah status sekolah?'))action('/superadmin/schools/'+s.id,'PATCH',{status:s.status==='ACTIVE'?'SUSPENDED':'ACTIVE'});}}>{s.status==='ACTIVE'?'Suspend':'Aktifkan'}</button></div><form className="inline" onSubmit={submit(async d=>{await api('/superadmin/schools/'+s.id,'PATCH',{plan:d.plan,quota:Number(d.quota),accent:d.accent});await fetchData();})}><select aria-label="Paket" name="plan" defaultValue={s.plan}><option>Starter</option><option>Pro</option><option>Enterprise</option></select><input aria-label="Kuota" name="quota" type="number" min="1" defaultValue={s.quota} required/><input aria-label="Aksen" name="accent" type="color" defaultValue={s.accent}/><button className="secondary" disabled={busy}>Simpan</button></form></td></tr>)}</tbody></table></section></>
- :<>{session.impersonatedSchoolId&&<div className="notice">Mode impersonasi Superadmin <button className="secondary" disabled={busy} onClick={()=>action('/auth/end-impersonation')}>Kembali ke console</button></div>}{workspace?<><div className="page-heading"><div><p className="eyebrow">PORTAL INTERNAL</p><h1>{workspace.school.name}</h1><p>Direktori siswa · {workspace.students.length} / {workspace.school.quota}</p></div></div><form className="panel form-grid" onSubmit={submit(async d=>{await api('/tenant/students','POST',d);await fetchData();setNotice('Siswa ditambahkan.');})}><h2>Tambah siswa</h2><Field label="Nomor siswa" name="number"/><Field label="Nama" name="name"/><Field label="Kelas" name="className"/><button disabled={busy||workspace.students.length>=workspace.school.quota}>Tambah</button></form><section className="panel table-wrap"><table><thead><tr><th>Nomor</th><th>Nama</th><th>Kelas</th></tr></thead><tbody>{workspace.students.map(s=><tr key={s.id}><td>{s.number}</td><td>{s.name}</td><td>{s.className}</td></tr>)}</tbody></table></section></>:<p>Memuat ruang kerja...</p>}</>}
- {credentials&&<div className="overlay"><section className="panel modal" role="dialog" aria-modal="true" aria-label="Kredensial awal"><h2>Kredensial awal</h2><p>Simpan secara aman. Kata sandi hanya ditampilkan sekali.</p>{Object.entries(credentials).map(([k,v])=><div className="credential" key={k}><small>{k}</small><code>{v}</code><button className="secondary" onClick={()=>navigator.clipboard.writeText(v).catch(()=>setError('Gagal menyalin'))}>Salin</button></div>)}<button onClick={()=>setCredentials(null)}>Tutup</button></section></div>}
- </main><footer>Sangkara Edu · Sangkara Karya</footer></>;
+ const data=await res.json().catch(()=>({error:'Respons server tidak valid'}));if(!res.ok)throw Object.assign(new Error(data.error||'Permintaan gagal'),{status:res.status});return data;
 }
-function Field({label,required=true,...props}){return <label>{label}<input {...props} required={required}/></label>;}
+const selectedSlug=()=>{const q=new URLSearchParams(location.search).get('school');if(q)return q;const base=import.meta.env.VITE_BASE_DOMAIN,host=location.hostname;if(base&&host.endsWith('.'+base)){const sub=host.slice(0,-base.length-1);if(/^[a-z0-9-]+$/.test(sub)&&!['www','app','api','admin'].includes(sub))return sub;}return null;};
+function updateSlug(slug){const u=new URL(location.href);if(slug)u.searchParams.set('school',slug);else u.searchParams.delete('school');history.replaceState({},'',u);}
+const workspaceRole=s=>s?.user.role==='SCHOOL_ADMIN'||(s?.user.role==='SUPERADMIN'&&!!s.impersonatedSchoolId);
+const destination=s=>s?.user.role==='SUPERADMIN'&&!s.impersonatedSchoolId?'console':workspaceRole(s)?'tenant':s?'role':'gateway';
+function App(){
+ const [session,setSession]=useState(null),[view,setView]=useState('gateway'),[slug,setSlug]=useState(selectedSlug),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overview,setOverview]=useState({schools:[],auditLogs:[]}),[overviewLoading,setOverviewLoading]=useState(false),[workspace,setWorkspace]=useState(null),[workspaceNonce,setWorkspaceNonce]=useState(0),[saveStatus,setSaveStatus]=useState('Tersimpan'),[conflict,setConflict]=useState(null),[accountsOpen,setAccountsOpen]=useState(false);
+ const sync=useRef(null),mounted=useRef(true);
+ const refreshSession=async()=>{try{const s=await api('/auth/me');setSession(s);return s;}catch(e){if(e.status!==401&&e.status!==403)throw e;setSession(null);return null;}};
+ const refreshOverview=async()=>{setOverviewLoading(true);try{setOverview(await api('/suite/overview'));}catch(e){setError(e.message);}finally{setOverviewLoading(false);}};
+ const move=(v)=>{setError('');setView(v);if(v!=='public')updateSlug(null);};
+ const openPublic=async(s)=>{if(!canLeave())return;setSlug(s);updateSlug(s);setView('public');setError('');};
+ const canLeave=()=>{const x=sync.current;if(x?.running||x?.pending){setError('Penyimpanan masih berlangsung. Selesaikan sebelum berpindah halaman.');return false;}if(x?.blocked&&!confirm('Perubahan belum tersimpan. Tinggalkan halaman dan buang perubahan lokal?'))return false;return true;};
+ const goGateway=()=>{if(canLeave())move('gateway');};
+ const run=async(fn)=>{setBusy(true);setError('');try{return await fn();}catch(e){setError(e.message);return null;}finally{setBusy(false);}};
+ const loadWorkspace=async()=>{
+ setWorkspace(null);setConflict(null);setSaveStatus('Memuat');sync.current=null;
+ await api('/suite/tenant/initialize','POST');
+ const data=await api('/suite/tenant/workspace');
+ sync.current={id:data.school.id,baseline:data.workspace,latest:data.workspace,versions:data.versions,pending:null,running:false,blocked:false};
+ setWorkspace(data);setWorkspaceNonce(n=>n+1);setSaveStatus('Tersimpan');
+ };
+ useEffect(()=>{(async()=>{try{const s=await refreshSession();if(s?.user.mustChange){setView(destination(s));}else if(selectedSlug()){setView('public');}else setView(destination(s));}catch(e){setError(e.message);}finally{setLoading(false);}})();return()=>{mounted.current=false;};},[]);
+ useEffect(()=>{if(loading||!session||session.user.mustChange)return;if(view==='console'&&session.user.role==='SUPERADMIN'&&!session.impersonatedSchoolId)refreshOverview();if(view==='tenant'&&workspaceRole(session))loadWorkspace().catch(e=>setError(e.message));},[view,session?.user.id,session?.impersonatedSchoolId,session?.user.mustChange,loading]);
+ const persist=useCallback(next=>{
+ const x=sync.current;if(!x)return;x.latest=next;
+ if(x.blocked)return;
+ x.pending=next;if(x.running)return;
+ x.running=true;setSaveStatus('Menyimpan…');
+ (async()=>{try{while(x.pending&&!x.blocked){
+ const current=x.pending;x.pending=null;
+ const changes={};for(const key of Object.keys(x.versions)){if(JSON.stringify(current[key])!==JSON.stringify(x.baseline[key]))changes[key]={version:x.versions[key],state:current[key]};}
+ if(!Object.keys(changes).length)continue;
+ const result=await api('/suite/tenant/workspace','PUT',{schoolId:x.id,changes});
+ x.versions={...x.versions,...result.versions};x.baseline={...x.baseline,...Object.fromEntries(Object.entries(changes).map(([k,v])=>[k,v.state]))};
+ }if(sync.current===x)setSaveStatus('Tersimpan');}catch(e){x.blocked=true;x.pending=null;if(sync.current===x){setSaveStatus('Belum tersimpan');setConflict(e.message);}}finally{x.running=false;}})();
+ },[]);
+ useEffect(()=>{const handler=e=>{const x=sync.current;if(x?.running||x?.pending||x?.blocked){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[]);
+ const login=async(email,password)=>run(async()=>{const s=await api('/auth/login','POST',{email,password});setSession(s);move(destination(s));return s;});
+ const changePassword=async(currentPassword,newPassword)=>{try{await api('/auth/change-password','POST',{currentPassword,newPassword});setSession(null);setWorkspace(null);move('gateway');return {ok:true};}catch(e){return {ok:false,error:e.message};}};
+ const logout=async()=>{if(!canLeave())return;await run(async()=>{await api('/auth/logout','POST');setSession(null);setWorkspace(null);sync.current=null;move('gateway');});};
+ const endImpersonation=async()=>{if(!canLeave())return;await run(async()=>{await api('/auth/end-impersonation','POST');setWorkspace(null);sync.current=null;const s=await refreshSession();move(destination(s));});};
+ const mutate=async(fn)=>{try{const result=await fn();await refreshOverview();return {ok:true,...result};}catch(e){setError(e.message);return {ok:false,error:e.message};}};
+ const impersonate=async(id)=>{try{await api('/superadmin/schools/'+id+'/impersonate','POST');setWorkspace(null);const s=await refreshSession();move(destination(s));return {ok:true};}catch(e){setError(e.message);return {ok:false,error:e.message};}};
+ const ctx={
+ superadminUser:session?.user.role==='SUPERADMIN'?{uid:session.user.id,email:session.user.email,displayName:session.user.name,role:'superadmin',hasPassword:true}:null,
+ superadminSchools:overview.schools,platformAuditLogs:overview.auditLogs,loadingSuperadminData:overviewLoading,
+ refreshSuperadminOverview:refreshOverview,
+ createSchool:payload=>mutate(()=>api('/suite/schools','POST',{...payload,demo:true})),
+ updateSchool:(id,payload)=>mutate(()=>api('/suite/schools/'+id,'PATCH',payload)),
+ deleteSchool:async()=>{const message='Penghapusan permanen dinonaktifkan. Gunakan Suspend untuk menjaga data sekolah.';setError(message);return {ok:false,error:message};},
+ addSchoolAdmin:(id,fullName,email)=>mutate(()=>api('/suite/schools/'+id+'/accounts','POST',{fullName,email,role:'SCHOOL_ADMIN'})),
+ resetAdminPassword:(id,uid)=>mutate(()=>api('/suite/schools/'+id+'/accounts/'+uid+'/reset','POST')),
+ impersonateSchool:impersonate,openSchoolPublicPortal:openPublic,returnToGateway:goGateway,logoutSuperadmin:logout,changeSuperadminPassword:changePassword,
+ tenantSession:session&&workspace?{mode:session.impersonatedSchoolId?'impersonation':'school_admin',role:'admin',schoolId:workspace.school.id,schoolSlug:workspace.school.slug,schoolName:workspace.school.name,adminName:session.user.name,adminEmail:session.user.email}:null,
+ logoutTenantSession:target=>target==='superadmin'?endImpersonation():logout(),workspaceConflict:conflict,reloadLatestWorkspace:async()=>{if(sync.current?.running)return;if(sync.current?.blocked&&!confirm('Buang perubahan lokal yang gagal disimpan?'))return;await run(loadWorkspace);},changeMyPassword:changePassword
+ };
+ const admin=!!session&&session.user.role==='SUPERADMIN'&&!session.impersonatedSchoolId;
+ return <SaasContext.Provider value={ctx}>
+ {error&&<div className="se-alert" role="alert">{error}<button onClick={()=>setError('')}>Tutup</button></div>}
+ {loading?<div className="se-center">Memuat Sangkara Edu…</div>:session?.user.mustChange?<PasswordForm submit={changePassword} logout={logout}/>:view==='console'&&admin?<><div className="se-topbar"><span>Ruang kerja platform</span><div><button onClick={()=>move('billing')}>Tagihan & langganan</button><button onClick={goGateway}>Gerbang publik</button></div></div><SuperadminConsole/></>:view==='billing'&&admin?<Billing api={api} back={()=>move('console')}/>:view==='tenant'&&workspaceRole(session)?workspace?<><div className="se-topbar"><span>{workspace.school.demo?'MODE DEMO · ':''}{saveStatus}</span><div><button onClick={()=>setAccountsOpen(!accountsOpen)}>Akun pengguna</button><button onClick={()=>openPublic(workspace.school.slug)}>Portal publik</button></div></div>{accountsOpen&&<AccountPanel api={api} workspace={sync.current?.latest??workspace.workspace} close={()=>setAccountsOpen(false)}/>}<SchoolProvider key={workspace.school.id+'-'+workspaceNonce} tenantSchool={workspace.school} initialWorkspace={workspace.workspace} initialPortalMode="internal" initialRole="admin" isAuthenticatedTenant={true} onWorkspaceChange={persist} onResetWorkspace={async()=>null}><TenantLayout openPublic={()=>openPublic(workspace.school.slug)}/><ToastContainer/></SchoolProvider></>:<div className="se-center"><p>Memuat ruang kerja sekolah…</p><button onClick={logout}>Keluar</button></div>:view==='role'&&session?<RolePortal api={api} session={session} logout={logout} changePassword={changePassword}/>:view==='public'&&slug?<PublicSchool key={slug} api={api} slug={slug} back={goGateway} login={()=>session?move(destination(session)):move('gateway')}/>:<Gateway api={api} login={login} busy={busy} session={session} resume={()=>move(destination(session))} logout={logout} openPublic={openPublic}/>}
+ </SaasContext.Provider>;
+}
+function TenantLayout({openPublic}){const {portalMode,setPortalMode}=useSchool();useEffect(()=>{if(portalMode==='public'){setPortalMode('internal');openPublic();}},[portalMode]);return <InternalLayout/>;}
 createRoot(document.getElementById('root')).render(<App/>);
