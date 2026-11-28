@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 const dir=await mkdtemp(path.join(tmpdir(),'sangkara-edu-test-'));
 const env={...process.env,NODE_ENV:'test',TURSO_DATABASE_URL:'file:'+path.join(dir,'test.db'),TURSO_AUTH_TOKEN:'',APP_ORIGIN:'http://localhost:5173',SUPERADMIN_NAME:'Test Owner',SUPERADMIN_EMAIL:'owner@example.test',SUPERADMIN_INITIAL_PASSWORD:'test-only-owner-password'};
-Object.assign(process.env,env);
+Object.assign(process.env,env,{MFA_ENCRYPTION_KEY:'11'.repeat(32)});
 function command(args){const result=spawnSync(process.execPath,args,{env,encoding:'utf8'});assert.equal(result.status,0,result.stderr||result.stdout);}
 test('platform auth, two isolated schools, quota, reset, suspend and impersonation',async t=>{
  t.after(async()=>{await rm(dir,{recursive:true,force:true});});
@@ -131,4 +131,25 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  const score=await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]});assert.equal(score.score,100);
  await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]},409);
  assert.equal((await learner('GET','/suite/portal/me')).sections.grades[0].uts,100);
+
+ // MFA setup uses a dedicated synthetic key and never cloud credentials.
+ const beforeMfa=await owner('GET','/auth/mfa/status');assert.equal(beforeMfa.configured,true);assert.equal(beforeMfa.enabled,false);
+ const setup=await owner('POST','/auth/mfa/setup',{currentPassword:'owner-changed-password'});
+ const {totpCode,verifyTotp}=await import('../server/mfa.js');
+ const step=Math.floor(Date.now()/30000),code=totpCode(setup.secret,step);
+ assert.equal(verifyTotp(setup.secret,code,step*30000),step);
+ assert.equal(verifyTotp(setup.secret,code,step*30000,step),null);
+ const enabled=await owner('POST','/auth/mfa/enable',{code});assert.equal(enabled.recoveryCodes.length,8);
+ await owner('GET','/auth/me',undefined,401);
+ await login(owner,env.SUPERADMIN_EMAIL,'owner-changed-password',401);
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[0]});
+ assert.equal((await owner('GET','/auth/mfa/status')).recoveryRemaining,7);
+ await owner('POST','/auth/logout');
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[0]},401);
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[1]});
+ assert.equal((await owner('GET','/auth/mfa/status')).recoveryRemaining,6);
+ await owner('POST','/auth/mfa/disable',{currentPassword:'owner-changed-password',code:enabled.recoveryCodes[2]});
+ await owner('GET','/auth/me',undefined,401);
+ await login(owner,env.SUPERADMIN_EMAIL,'owner-changed-password');
+ assert.equal((await owner('GET','/auth/mfa/status')).enabled,false);
 });
