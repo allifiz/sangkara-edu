@@ -10,6 +10,7 @@ import {schools,users,sessions,students,audit,moduleStates} from './schema.js';
 import {token,digest,hashPassword,verifyPassword,dummyHash,initialPassword} from './security.js';
 import {planQuotas,provision,prepareTenant} from './tenants.js';
 import {registerSuite} from './suite.js';
+import {registerMfa, consumeMfa, throttleLogin, enforceMfa} from './mfa.js';
 export const app=express();
 app.disable('x-powered-by');
 app.use(helmet(),express.json({limit:'2mb'}),cookieParser());
@@ -53,25 +54,35 @@ async function auth(req,res,next){
  next();
 }
 function ready(req,res,next){if(req.identity.user.mustChange)throw fail(403,'Ubah kata sandi terlebih dahulu');next();}
-function superadmin(req,res,next){if(req.identity.user.role!=='SUPERADMIN'||req.identity.session.impersonatedSchoolId)throw fail(403,'Akses ditolak');next();}
+async function superadmin(req,res,next){if(req.identity.user.role!=='SUPERADMIN'||req.identity.session.impersonatedSchoolId)throw fail(403,'Akses ditolak');await enforceMfa(req.identity.user.id);next();}
 async function tenant(req,res,next){
  const {user,session}=req.identity;
  const schoolId=user.role==='SUPERADMIN'?session.impersonatedSchoolId:user.role==='SCHOOL_ADMIN'?user.schoolId:null;
  if(!schoolId)throw fail(403,'Akses tenant ditolak');
+ if(user.role==='SUPERADMIN')await enforceMfa(user.id);
  const [school]=await db.select().from(schools).where(eq(schools.id,schoolId));
  if(!school||school.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');
  req.school=school;next();
 }
 app.get('/api/health',async(req,res)=>{await db.select({id:schools.id}).from(schools).limit(1);res.json({ok:true});});
-app.post('/api/auth/login',rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false}),async(req,res)=>{
- const input=z.object({email,password}).parse(req.body);
+app.post('/api/auth/login',async(req,res)=>{
+ const input=z.object({email,password,otp:z.string().trim().max(80).optional()}).strict().parse(req.body);
+ await throttleLogin(req,input.email);
  const [u]=await db.select().from(users).where(eq(users.email,input.email));
  const valid=await verifyPassword(input.password,u?.passwordHash??dummyHash);
  if(!u||!u.active||!valid)throw fail(401,'Email atau kata sandi salah');
- if(u.schoolId){const [s]=await db.select().from(schools).where(eq(schools.id,u.schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');}
- const old=req.cookies[cookieName];if(old)await db.delete(sessions).where(eq(sessions.tokenHash,digest(old)));
- await db.update(users).set({lastLogin:Date.now()}).where(eq(users.id,u.id));
- await issue(res,u.id);res.json({user:safeUser(u),impersonatedSchoolId:null});
+ const raw=token(),old=req.cookies[cookieName];
+ const user=await db.transaction(async tx=>{
+ const [fresh]=await tx.select().from(users).where(eq(users.id,u.id));
+ if(!fresh||!fresh.active||fresh.passwordHash!==u.passwordHash)throw fail(401,'Kredensial berubah; masuk ulang');
+ if(fresh.schoolId){const [s]=await tx.select().from(schools).where(eq(schools.id,fresh.schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');}
+ if(fresh.role==='SUPERADMIN')await consumeMfa(tx,fresh.id,input.otp);
+ if(typeof old==='string')await tx.delete(sessions).where(eq(sessions.tokenHash,digest(old)));
+ await tx.update(users).set({lastLogin:Date.now()}).where(eq(users.id,fresh.id));
+ await tx.insert(sessions).values({tokenHash:digest(raw),userId:fresh.id,expiresAt:Date.now()+ttl,createdAt:Date.now()});
+ return fresh;
+ });
+ res.cookie(cookieName,raw,{...cookieOpts,maxAge:ttl});res.json({user:safeUser(user),impersonatedSchoolId:null});
 });
 app.post('/api/auth/logout',async(req,res)=>{const raw=req.cookies[cookieName];if(raw)await db.delete(sessions).where(eq(sessions.tokenHash,digest(raw)));res.clearCookie(cookieName,cookieOpts).json({ok:true});});
 app.get('/api/auth/me',auth,(req,res)=>res.json({user:safeUser(req.identity.user),impersonatedSchoolId:req.identity.session.impersonatedSchoolId}));
@@ -142,6 +153,7 @@ app.post('/api/tenant/students',auth,ready,tenant,async(req,res)=>{
  const record={id:randomUUID(),schoolId,...input,createdAt:Date.now()};await tx.insert(students).values(record);await log(tx,req.identity.user.id,schoolId,'STUDENT_CREATED');return record;
  });res.status(201).json(student);
 });
+registerMfa(app,{auth,ready,log,clearCookie:res=>res.clearCookie(cookieName,cookieOpts)});
 registerSuite(app,{auth,ready,superadmin,tenant,fail,log});
 app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint tidak ditemukan'}));
 app.use((err,req,res,next)=>{if(res.headersSent)return next(err);if(err instanceof ZodError)return res.status(400).json({error:'Data tidak valid',issues:err.issues.map(i=>({path:i.path,message:i.message}))});if(err.status&&err.status<500)return res.status(err.status).json({error:err.message});console.error('API error',err.code??err.name);res.status(500).json({error:'Terjadi kesalahan server'});});
