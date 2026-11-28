@@ -12,12 +12,12 @@ export async function api(path,method='GET',body){
  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
  const data=await res.json().catch(()=>({error:'Respons server tidak valid'}));if(!res.ok)throw Object.assign(new Error(data.error||'Permintaan gagal'),{status:res.status});return data;
 }
-const selectedSlug=()=>{const q=new URLSearchParams(location.search).get('school');if(q)return q;const base=import.meta.env.VITE_BASE_DOMAIN,host=location.hostname;if(base&&host.endsWith('.'+base)){const sub=host.slice(0,-base.length-1);if(/^[a-z0-9-]+$/.test(sub)&&!['www','app','api','admin'].includes(sub))return sub;}return null;};
+const selectedSlug=(runtimeBase)=>{const q=new URLSearchParams(location.search).get('school');if(q)return q;const base=runtimeBase||import.meta.env.VITE_BASE_DOMAIN,host=location.hostname;if(base&&host.endsWith('.'+base)){const sub=host.slice(0,-base.length-1);if(/^[a-z0-9-]+$/.test(sub)&&!['www','app','api','admin'].includes(sub))return sub;}return null;};
 function updateSlug(slug){const u=new URL(location.href);if(slug)u.searchParams.set('school',slug);else u.searchParams.delete('school');history.replaceState({},'',u);}
 const workspaceRole=s=>s?.user.role==='SCHOOL_ADMIN'||(s?.user.role==='SUPERADMIN'&&!!s.impersonatedSchoolId);
 const destination=s=>s?.user.role==='SUPERADMIN'&&!s.impersonatedSchoolId?'console':workspaceRole(s)?'tenant':s?'role':'gateway';
 function App(){
- const [session,setSession]=useState(null),[view,setView]=useState('gateway'),[slug,setSlug]=useState(selectedSlug),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overview,setOverview]=useState({schools:[],auditLogs:[]}),[overviewLoading,setOverviewLoading]=useState(false),[workspace,setWorkspace]=useState(null),[workspaceNonce,setWorkspaceNonce]=useState(0),[saveStatus,setSaveStatus]=useState('Tersimpan'),[conflict,setConflict]=useState(null),[accountsOpen,setAccountsOpen]=useState(false);
+ const [session,setSession]=useState(null),[view,setView]=useState('gateway'),[slug,setSlug]=useState(()=>selectedSlug()),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overview,setOverview]=useState({schools:[],auditLogs:[]}),[overviewLoading,setOverviewLoading]=useState(false),[workspace,setWorkspace]=useState(null),[workspaceNonce,setWorkspaceNonce]=useState(0),[saveStatus,setSaveStatus]=useState('Tersimpan'),[conflict,setConflict]=useState(null),[accountsOpen,setAccountsOpen]=useState(false);
  const sync=useRef(null),mounted=useRef(true);
  const refreshSession=async()=>{try{const s=await api('/auth/me');setSession(s);return s;}catch(e){if(e.status!==401&&e.status!==403)throw e;setSession(null);return null;}};
  const refreshOverview=async()=>{setOverviewLoading(true);try{setOverview(await api('/suite/overview'));}catch(e){setError(e.message);}finally{setOverviewLoading(false);}};
@@ -33,7 +33,7 @@ function App(){
  sync.current={id:data.school.id,baseline:data.workspace,latest:data.workspace,versions:data.versions,pending:null,running:false,blocked:false};
  setWorkspace(data);setWorkspaceNonce(n=>n+1);setSaveStatus('Tersimpan');
  };
- useEffect(()=>{(async()=>{try{const s=await refreshSession();if(s?.user.mustChange){setView(destination(s));}else if(selectedSlug()){setView('public');}else setView(destination(s));}catch(e){setError(e.message);}finally{setLoading(false);}})();return()=>{mounted.current=false;};},[]);
+ useEffect(()=>{(async()=>{try{const s=await refreshSession();const config=await api('/suite/config').catch(()=>({}));const tenantSlug=selectedSlug(config.tenantBaseDomain);setSlug(tenantSlug);if(s?.user.mustChange){setView(destination(s));}else if(tenantSlug){setView('public');}else setView(destination(s));}catch(e){setError(e.message);}finally{setLoading(false);}})();return()=>{mounted.current=false;};},[]);
  useEffect(()=>{if(loading||!session||session.user.mustChange)return;if(view==='console'&&session.user.role==='SUPERADMIN'&&!session.impersonatedSchoolId)refreshOverview();if(view==='tenant'&&workspaceRole(session))loadWorkspace().catch(e=>setError(e.message));},[view,session?.user.id,session?.impersonatedSchoolId,session?.user.mustChange,loading]);
  const persist=useCallback(next=>{
  const x=sync.current;if(!x)return;x.latest=next;

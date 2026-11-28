@@ -97,6 +97,7 @@ function isoDate(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/
 async function replaceRows(tx,scope,key,next){const r=scope.getRow(key);if(!r)throw err(409,'Modul belum tersedia');return save(tx,scope.s.id,r.key,next,r.version);}
 export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  const admin=[auth,ready,superadmin],schoolAdmin=[auth,ready,tenant];
+ app.get('/api/suite/config',(_req,res)=>res.json({tenantBaseDomain:process.env.TENANT_BASE_DOMAIN||null}));
  app.get('/api/suite/directory',async(req,res)=>{const list=await db.select().from(schools).where(eq(schools.status,'ACTIVE'));res.json(await Promise.all(list.map(async s=>publicProfile(await profile(db,s)))));});
  app.get('/api/suite/public/:slug',async(req,res)=>{
  const [s]=await db.select().from(schools).where(eq(schools.slug,req.params.slug));if(!s||s.status==='SUSPENDED')throw err(404,'Sekolah tidak tersedia');

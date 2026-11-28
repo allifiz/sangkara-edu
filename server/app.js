@@ -29,9 +29,21 @@ const id=z.string().uuid();
 const plan=z.enum(['Starter','Pro','Enterprise']);
 const status=z.enum(['ACTIVE','TRIAL','SUSPENDED']);
 const schoolInput=z.object({name:z.string().trim().min(2).max(150),slug:z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(63),level:z.string().min(2).max(30),address:z.string().min(2).max(500),email,accent:z.string().regex(/^#[0-9a-fA-F]{6}$/),plan,quota:z.number().int().min(1).max(100000).optional(),adminName:z.string().min(2).max(150),adminEmail:email,demo:z.boolean().optional()});
-app.use('/api',(req,res,next)=>{
+const baseDomain=(process.env.TENANT_BASE_DOMAIN??'').trim().toLowerCase();
+if(baseDomain&&!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(baseDomain))throw new Error('Invalid TENANT_BASE_DOMAIN');
+async function allowedOrigin(req){
+ const origin=req.get('origin');if(origins.has(origin))return true;
+ if(!baseDomain||!origin)return false;
+ try{
+ const url=new URL(origin);if(url.protocol!=='https:'||url.origin!==origin||url.port||url.hostname!==req.get('host')?.toLowerCase())return false;
+ if(!url.hostname.endsWith('.'+baseDomain))return false;
+ const slug=url.hostname.slice(0,-baseDomain.length-1);if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)||['www','app','admin','api'].includes(slug))return false;
+ const [s]=await db.select({id:schools.id,status:schools.status}).from(schools).where(eq(schools.slug,slug));return !!s&&s.status!=='SUSPENDED';
+ }catch{return false;}
+}
+app.use('/api',async(req,res,next)=>{
  res.set('Cache-Control','no-store');
- if(!['GET','HEAD','OPTIONS'].includes(req.method) && !origins.has(req.get('origin')))return next(fail(403,'Invalid origin'));
+ if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!await allowedOrigin(req))return next(fail(403,'Invalid origin'));
  next();
 });
 const safeUser=u=>({id:u.id,name:u.name,email:u.email,role:u.role,schoolId:u.schoolId,mustChange:u.mustChange});
