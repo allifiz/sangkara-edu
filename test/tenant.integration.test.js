@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 const dir=await mkdtemp(path.join(tmpdir(),'sangkara-edu-test-'));
 const env={...process.env,NODE_ENV:'test',TURSO_DATABASE_URL:'file:'+path.join(dir,'test.db'),TURSO_AUTH_TOKEN:'',APP_ORIGIN:'http://localhost:5173',SUPERADMIN_NAME:'Test Owner',SUPERADMIN_EMAIL:'owner@example.test',SUPERADMIN_INITIAL_PASSWORD:'test-only-owner-password'};
-Object.assign(process.env,env,{MFA_ENCRYPTION_KEY:'11'.repeat(32)});
+Object.assign(process.env,env,{MFA_ENCRYPTION_KEY:'11'.repeat(32),TENANT_BASE_DOMAIN:'edu.example.test'});
 function command(args){const result=spawnSync(process.execPath,args,{env,encoding:'utf8'});assert.equal(result.status,0,result.stderr||result.stdout);}
 test('platform auth, two isolated schools, quota, reset, suspend and impersonation',async t=>{
  t.after(async()=>{await rm(dir,{recursive:true,force:true});});
@@ -152,4 +152,25 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  await owner('GET','/auth/me',undefined,401);
  await login(owner,env.SUPERADMIN_EMAIL,'owner-changed-password');
  assert.equal((await owner('GET','/auth/mfa/status')).enabled,false);
+
+ // Domain routing, subscription metadata and teacher role isolation.
+ const domain=await visitor('GET','/suite/config');assert.equal(domain.tenantBaseDomain,'edu.example.test');
+ await visitor('POST','/auth/logout',undefined,200,{Origin:'https://alpha.edu.example.test',Host:'alpha.edu.example.test'});
+ await visitor('POST','/auth/logout',undefined,403,{Origin:'https://unknown.edu.example.test',Host:'unknown.edu.example.test'});
+ await visitor('POST','/auth/logout',undefined,403,{Origin:'https://alpha.edu.example.test',Host:'different.edu.example.test'});
+ await owner('PUT','/suite/billing/'+ds.id+'/subscription',{billingCycle:'yearly',renewalAt:'2027-12-01',trialEndsAt:'2026-12-01'});
+ const subscription=(await owner('GET','/suite/billing')).find(x=>x.schoolId===ds.id);
+ assert.equal(subscription.subscription.billingCycle,'yearly');assert.equal(subscription.monthlyPrice,350000);
+ await learner('PUT','/suite/billing/'+ds.id+'/subscription',{billingCycle:'monthly',renewalAt:'2027-01-01',trialEndsAt:''},403);
+ const teacherWorkspace=await beta('GET','/suite/tenant/workspace');
+ const teacherRecord={id:'test-teacher',nip:'TEST-T',name:'Synthetic Teacher',subject:'Matematika',homeroomClass:teacherWorkspace.workspace.students[0].classGroup,education:'S1',email:'teacher@example.test',phone:'',weeklyHours:10,status:'Tetap'};
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{teachers:{version:teacherWorkspace.versions.teachers,state:[teacherRecord]}}});
+ const teacherCred=await beta('POST','/suite/tenant/accounts',{fullName:teacherRecord.name,email:'teacher-beta@example.test',role:'TEACHER',personId:teacherRecord.id},201);
+ const teacher=browser();await login(teacher,teacherCred.credential.adminEmail,teacherCred.credential.plainPassword);await change(teacher,teacherCred.credential.plainPassword,'teacher-changed-password');await login(teacher,teacherCred.credential.adminEmail,'teacher-changed-password');
+ const teacherView=await teacher('GET','/suite/portal/me');assert.equal(teacherView.assignedStudents.length,1);assert.equal(teacherView.assignedStudents[0].name,'Synthetic Beta');
+ await teacher('POST','/suite/portal/grades',{studentId:bw.workspace.students[0].id,component:'tugas',value:88});
+ await teacher('POST','/suite/portal/attendance',{studentId:bw.workspace.students[0].id,date:'2026-11-25',status:'Hadir'});
+ await teacher('POST','/suite/portal/grades',{studentId:'unknown-student',component:'tugas',value:90},403);
+ await teacher('GET','/suite/tenant/workspace',undefined,403);
+ const learnerUpdated=await learner('GET','/suite/portal/me');assert.equal(learnerUpdated.sections.grades[0].tugas,88);assert.equal(learnerUpdated.sections.attendance[0].status,'Hadir');
 });
