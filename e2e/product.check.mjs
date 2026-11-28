@@ -55,3 +55,42 @@ test('workspace module search navigates real module shell',async({page})=>{
  if(!await search.isVisible())await page.getByRole('button',{name:'Buka navigasi',exact:true}).click();
  await search.fill('perpustakaan');await page.getByRole('navigation',{name:'Navigasi sistem manajemen sekolah'}).getByRole('button',{name:/perpustakaan/i}).click();await expect(page.locator('[data-module=library]')).toBeVisible();await expect(page.getByText('Judul koleksi',{exact:true})).toBeVisible();await noOverflow(page);
 });
+test('student directory provisions two linked accounts from one form',async({page})=>{
+ const profile={...school,status:'Aktif',studentQuota:150,planTier:'Starter',principalName:'Kepala Demo',teacherCount:0,articleCount:0};
+ const workspace=buildPersonalizedSchoolWorkspace(profile);const versions=Object.fromEntries(Object.keys(workspace).map(k=>[k,1]));
+ let accounts=[],submitted;
+ await page.route('**/api/**',async route=>{
+ const path=new URL(route.request().url()).pathname;
+ if(path==='/api/auth/me')return route.fulfill({json:{user:{id:'school-admin',name:'Admin Demo',email:'admin@example.test',role:'SCHOOL_ADMIN',mustChange:false,schoolId:'test-school'},impersonatedSchoolId:null}});
+ if(path==='/api/suite/config')return route.fulfill({json:{tenantBaseDomain:null}});
+ if(path==='/api/suite/tenant/initialize')return route.fulfill({json:{ok:true}});
+ if(path==='/api/suite/tenant/workspace')return route.fulfill({json:route.request().method()==='PUT'?{versions}:{school:profile,workspace,versions}});
+ if(path==='/api/suite/tenant/accounts')return route.fulfill({json:accounts});
+ if(path==='/api/suite/tenant/directory/students'){
+ submitted=route.request().postDataJSON();const record={...submitted.record,id:'new-student-ui-test',gpa:0,attendanceRate:0};
+ workspace.students=[record,...workspace.students];versions.students++;
+ accounts=submitted.accounts.map((a,i)=>({id:'account-'+i,personId:record.id,role:a.role.toLowerCase(),email:a.email,isActive:true}));
+ return route.fulfill({status:201,json:{record,state:workspace.students,version:versions.students,credentials:submitted.accounts.map(a=>({adminName:a.fullName,adminEmail:a.email,role:a.role,plainPassword:'synthetic-only-password'}))}});
+ }
+ return route.fulfill({status:404,json:{error:'Not mocked'}});
+ });
+ await page.goto('/');await expect(page.locator('[data-module=dashboard]')).toBeVisible();
+ const search=page.getByRole('textbox',{name:'Cari modul'});
+ if(!await search.isVisible())await page.getByRole('button',{name:'Buka navigasi',exact:true}).click();
+ await search.fill('data siswa');await page.getByRole('navigation',{name:'Navigasi sistem manajemen sekolah'}).getByRole('button',{name:'Data Siswa',exact:true}).click();
+ await page.getByRole('button',{name:'Tambah Siswa',exact:true}).click();
+ await page.getByPlaceholder('0095104499').fill('1234567890');
+ await page.getByPlaceholder('Contoh: Kirana Larasati').fill('Siswa Baru Uji');
+ await page.getByPlaceholder('Contoh: Adi Gunawan').fill('Wali Baru Uji');
+ await page.getByRole('checkbox',{name:'Buat akun Siswa',exact:true}).check();
+ await page.getByLabel('Email login',{exact:true}).fill('new-student@example.test');
+ await page.getByRole('checkbox',{name:'Buat akun orang tua/wali'}).check();
+ await page.getByLabel('Email login orang tua/wali',{exact:true}).fill('new-parent@example.test');
+ await page.getByRole('button',{name:'Simpan Data & Akun'}).click();
+ const dialog=page.getByRole('dialog',{name:'Kredensial akun baru'});
+ await expect(dialog.getByText('new-student@example.test',{exact:true})).toBeVisible();
+ await expect(dialog.getByText('new-parent@example.test',{exact:true})).toBeVisible();
+ expect(submitted.accounts.map(a=>a.role)).toEqual(['STUDENT','PARENT']);
+ await dialog.getByRole('button',{name:'Tutup',exact:true}).click();
+ await expect(page.getByRole('row').filter({hasText:'Siswa Baru Uji'}).getByText('new-parent@example.test',{exact:true})).toBeVisible();
+});
