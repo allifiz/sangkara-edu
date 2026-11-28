@@ -12,6 +12,7 @@ const keys=['academicCycle','articles','students','teachers','staff','attendance
 const objects=new Set(['academicCycle','scheduleConstraints','schedule']);
 const statusLabel={ACTIVE:'Aktif',TRIAL:'Trial',SUSPENDED:'Suspended'};
 const statusMap={Aktif:'ACTIVE',Trial:'TRIAL',Suspended:'SUSPENDED'};
+const monthlyPlanPrice={Starter:350000,Pro:750000,Enterprise:1500000};
 const err=(status,message)=>Object.assign(new Error(message),{status});
 const str=(max=150)=>z.string().trim().min(1).max(max);
 const email=z.string().trim().email().max(254).transform(v=>v.toLowerCase());
@@ -274,7 +275,11 @@ export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  await log(tx,req.identity.user.id,sc.s.id,'CBT_SUBMITTED');return {score,totalQuestions};
  });res.json(result);
  });
- app.get('/api/suite/billing',...admin,async(req,res)=>{const list=await db.select().from(schools);res.json(await Promise.all(list.map(async s=>({schoolId:s.id,name:s.name,plan:s.plan,invoices:(await row(db,s.id,'platform:invoices'))?.state??[]}))));});
+ app.get('/api/suite/billing',...admin,async(req,res)=>{const list=await db.select().from(schools);res.json(await Promise.all(list.map(async s=>({schoolId:s.id,name:s.name,plan:s.plan,monthlyPrice:monthlyPlanPrice[s.plan],status:statusLabel[s.status],subscription:(await row(db,s.id,'platform:subscription'))?.state??{billingCycle:'monthly',renewalAt:'',trialEndsAt:''},invoices:(await row(db,s.id,'platform:invoices'))?.state??[]}))));});
+ app.put('/api/suite/billing/:id/subscription',...admin,async(req,res)=>{
+ const sid=id.parse(req.params.id),input=z.object({billingCycle:z.enum(['monthly','yearly']),renewalAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),trialEndsAt:z.string().regex(/^(?:\d{4}-\d{2}-\d{2})?$/)}).strict().parse(req.body);
+ await db.transaction(async tx=>{await getSchool(tx,sid);await put(tx,sid,'platform:subscription',input);await log(tx,req.identity.user.id,sid,'SUBSCRIPTION_UPDATED');});res.json({ok:true});
+ });
  app.post('/api/suite/billing/:id',...admin,async(req,res)=>{
  const sid=id.parse(req.params.id),input=z.object({period:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),amount:z.number().int().positive().max(1000000000),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).strict().parse(req.body);
  await db.transaction(async tx=>{await getSchool(tx,sid);const r=await row(tx,sid,'platform:invoices'),list=r?.state??[];if(list.some(x=>x.period===input.period))throw err(409,'Tagihan periode sudah ada');await put(tx,sid,'platform:invoices',[{...input,id:randomUUID(),status:'UNPAID',createdAt:Date.now()},...list]);await log(tx,req.identity.user.id,sid,'INVOICE_CREATED');});res.status(201).json({ok:true});
