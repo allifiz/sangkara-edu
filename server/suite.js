@@ -52,7 +52,7 @@ async function init(tx,s,meta,demo){
  const base=Object.fromEntries(keys.map(k=>[k,objects.has(k)?original[k]:[]]));
  const useDemo=demo&&legacy.every(r=>r.number==='DEMO-001')&&original.students.length+legacy.length<=s.quota;
  const state=useDemo?original:base;
- if(!useDemo)state.schedule={...original.schedule,slots:[],conflicts:[],totalConflicts:0};
+ if(!useDemo)state.schedule={...original.schedule,slots:[],teacherConflicts:0,roomConflicts:0,morningExactRate:0};
  const legacyStudents=legacy.map(mapLegacy);
  state.students=[...legacyStudents,...(useDemo?original.students.filter(x=>!legacyStudents.some(y=>y.nisn===x.nisn)):[])];
  await reconcileStudents(tx,s.id,legacyStudents,state.students,s.quota);
@@ -78,7 +78,7 @@ async function issueAccount(tx,s,input,passwordHash){
  }
  const u={id:randomUUID(),schoolId:s.id,name:input.fullName,email:input.email,role:input.role,passwordHash,createdAt:Date.now()};
  await tx.insert(users).values(u);
- if(input.personId)await put(tx,s.id,'account:'+u.id,{personId:input.personId});
+ if(input.role!=='SCHOOL_ADMIN'&&input.personId)await put(tx,s.id,'account:'+u.id,{personId:input.personId});
  return u;
 }
 const limited=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false});
@@ -158,7 +158,8 @@ export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  res.json({school:await profile(db,req.school),workspace:Object.fromEntries(keys.map(k=>[k,all.get(prefix+k)?.state])),versions:Object.fromEntries(keys.map(k=>[k,all.get(prefix+k)?.version]))});
  });
  app.put('/api/suite/tenant/workspace',...schoolAdmin,async(req,res)=>{
- const input=z.object({changes:z.record(z.object({version:z.number().int().positive(),state:z.unknown()}).strict())}).strict().parse(req.body);
+ const input=z.object({schoolId:id,changes:z.record(z.object({version:z.number().int().positive(),state:z.unknown()}).strict())}).strict().parse(req.body);
+ if(input.schoolId!==req.school.id)throw err(403,'Sesi tenant telah berubah');
  const entries=Object.entries(input.changes);if(entries.length>keys.length||entries.some(([k])=>!keys.includes(k)))throw err(400,'Modul tidak valid');
  const versions=await db.transaction(async tx=>{
  const s=available(await getSchool(tx,req.school.id)),out={};

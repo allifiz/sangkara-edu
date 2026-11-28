@@ -1855,6 +1855,7 @@ export function SchoolProvider({
   };
 
   const resetSimulation = () => {
+    if (tenantSchool) { pushToast('Reset dinonaktifkan', 'Hubungi pengelola platform untuk penghapusan data yang aman.', 'warning'); return; }
     if (tenantSchool && onResetWorkspace) {
       void onResetWorkspace().then((fresh) => {
         if (fresh) {

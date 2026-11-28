@@ -385,7 +385,7 @@ export function SuperadminConsole() {
       '',
       `Berikut kami sampaikan informasi tagihan layanan platform Sangkara Edu untuk periode *${waBillingPeriod}*:`,
       `• Sekolah: ${waBillingSchool.name}`,
-      `• Portal: https://${waBillingSchool.slug}.${BASE_DOMAIN}`,
+      `• Portal: ${window.location.origin}/?school=${waBillingSchool.slug}`,
       `• Paket Aktif: ${waBillingSchool.planTier} (Kuota hingga ${waBillingSchool.studentQuota} siswa)`,
       `• Nominal Tagihan: Rp ${waBillingAmount.toLocaleString('id-ID')}`,
       `• Pembayaran via: ${waPaymentNote}`,
@@ -727,7 +727,7 @@ export function SuperadminConsole() {
                                   <div className="min-w-0">
                                     <p className="font-semibold text-slate-900">{school.name}</p>
                                     <p className="font-mono text-xs text-slate-500 mt-0.5">
-                                      {school.slug}.{BASE_DOMAIN} · {school.level}
+                                      {school.slug} · {school.level}
                                     </p>
                                   </div>
                                 </div>
@@ -1569,7 +1569,7 @@ export function SuperadminConsole() {
               <div className="flex justify-between gap-4">
                 <span className="text-slate-500">Portal Subdomain</span>
                 <span className="font-mono text-slate-800">
-                  {issuedCredential.schoolSlug}.{BASE_DOMAIN}
+                  {issuedCredential.schoolSlug}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
