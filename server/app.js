@@ -6,12 +6,14 @@ import {z,ZodError} from 'zod';
 import {randomUUID} from 'node:crypto';
 import {eq,and,gt,count} from 'drizzle-orm';
 import {db} from './db.js';
-import {schools,users,sessions,students,audit} from './schema.js';
+import {schools,users,sessions,students,audit,moduleStates} from './schema.js';
 import {token,digest,hashPassword,verifyPassword,dummyHash,initialPassword} from './security.js';
 import {planQuotas,provision,prepareTenant} from './tenants.js';
+import {registerSuite} from './suite.js';
+import {registerMfa, consumeMfa, throttleLogin, enforceMfa} from './mfa.js';
 export const app=express();
 app.disable('x-powered-by');
-app.use(helmet(),express.json({limit:'64kb'}),cookieParser());
+app.use(helmet(),express.json({limit:'2mb'}),cookieParser());
 const production=process.env.NODE_ENV==='production';
 const origins=new Set([process.env.APP_ORIGIN,...(process.env.VERCEL==='1'?[process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL,process.env.VERCEL_PROJECT_PRODUCTION_URL].filter(Boolean).map(host=>'https://'+host):[])].filter(Boolean));
 if(!origins.size)throw new Error('APP_ORIGIN required');
@@ -27,9 +29,21 @@ const id=z.string().uuid();
 const plan=z.enum(['Starter','Pro','Enterprise']);
 const status=z.enum(['ACTIVE','TRIAL','SUSPENDED']);
 const schoolInput=z.object({name:z.string().trim().min(2).max(150),slug:z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(63),level:z.string().min(2).max(30),address:z.string().min(2).max(500),email,accent:z.string().regex(/^#[0-9a-fA-F]{6}$/),plan,quota:z.number().int().min(1).max(100000).optional(),adminName:z.string().min(2).max(150),adminEmail:email,demo:z.boolean().optional()});
-app.use('/api',(req,res,next)=>{
+const baseDomain=(process.env.TENANT_BASE_DOMAIN??'').trim().toLowerCase();
+if(baseDomain&&!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(baseDomain))throw new Error('Invalid TENANT_BASE_DOMAIN');
+async function allowedOrigin(req){
+ const origin=req.get('origin');if(origins.has(origin))return true;
+ if(!baseDomain||!origin)return false;
+ try{
+ const url=new URL(origin);if(url.protocol!=='https:'||url.origin!==origin||url.port||url.hostname!==req.get('host')?.toLowerCase())return false;
+ if(!url.hostname.endsWith('.'+baseDomain))return false;
+ const slug=url.hostname.slice(0,-baseDomain.length-1);if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)||['www','app','admin','api'].includes(slug))return false;
+ const [s]=await db.select({id:schools.id,status:schools.status}).from(schools).where(eq(schools.slug,slug));return !!s&&s.status!=='SUSPENDED';
+ }catch{return false;}
+}
+app.use('/api',async(req,res,next)=>{
  res.set('Cache-Control','no-store');
- if(!['GET','HEAD','OPTIONS'].includes(req.method) && !origins.has(req.get('origin')))return next(fail(403,'Invalid origin'));
+ if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!await allowedOrigin(req))return next(fail(403,'Invalid origin'));
  next();
 });
 const safeUser=u=>({id:u.id,name:u.name,email:u.email,role:u.role,schoolId:u.schoolId,mustChange:u.mustChange});
@@ -52,25 +66,35 @@ async function auth(req,res,next){
  next();
 }
 function ready(req,res,next){if(req.identity.user.mustChange)throw fail(403,'Ubah kata sandi terlebih dahulu');next();}
-function superadmin(req,res,next){if(req.identity.user.role!=='SUPERADMIN'||req.identity.session.impersonatedSchoolId)throw fail(403,'Akses ditolak');next();}
+async function superadmin(req,res,next){if(req.identity.user.role!=='SUPERADMIN'||req.identity.session.impersonatedSchoolId)throw fail(403,'Akses ditolak');await enforceMfa(req.identity.user.id);next();}
 async function tenant(req,res,next){
  const {user,session}=req.identity;
  const schoolId=user.role==='SUPERADMIN'?session.impersonatedSchoolId:user.role==='SCHOOL_ADMIN'?user.schoolId:null;
  if(!schoolId)throw fail(403,'Akses tenant ditolak');
+ if(user.role==='SUPERADMIN')await enforceMfa(user.id);
  const [school]=await db.select().from(schools).where(eq(schools.id,schoolId));
  if(!school||school.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');
  req.school=school;next();
 }
 app.get('/api/health',async(req,res)=>{await db.select({id:schools.id}).from(schools).limit(1);res.json({ok:true});});
-app.post('/api/auth/login',rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false}),async(req,res)=>{
- const input=z.object({email,password}).parse(req.body);
+app.post('/api/auth/login',async(req,res)=>{
+ const input=z.object({email,password,otp:z.string().trim().max(80).optional()}).strict().parse(req.body);
+ await throttleLogin(req,input.email);
  const [u]=await db.select().from(users).where(eq(users.email,input.email));
  const valid=await verifyPassword(input.password,u?.passwordHash??dummyHash);
  if(!u||!u.active||!valid)throw fail(401,'Email atau kata sandi salah');
- if(u.schoolId){const [s]=await db.select().from(schools).where(eq(schools.id,u.schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');}
- const old=req.cookies[cookieName];if(old)await db.delete(sessions).where(eq(sessions.tokenHash,digest(old)));
- await db.update(users).set({lastLogin:Date.now()}).where(eq(users.id,u.id));
- await issue(res,u.id);res.json({user:safeUser(u),impersonatedSchoolId:null});
+ const raw=token(),old=req.cookies[cookieName];
+ const user=await db.transaction(async tx=>{
+ const [fresh]=await tx.select().from(users).where(eq(users.id,u.id));
+ if(!fresh||!fresh.active||fresh.passwordHash!==u.passwordHash)throw fail(401,'Kredensial berubah; masuk ulang');
+ if(fresh.schoolId){const [s]=await tx.select().from(schools).where(eq(schools.id,fresh.schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan sekolah ditangguhkan');}
+ if(fresh.role==='SUPERADMIN')await consumeMfa(tx,fresh.id,input.otp);
+ if(typeof old==='string')await tx.delete(sessions).where(eq(sessions.tokenHash,digest(old)));
+ await tx.update(users).set({lastLogin:Date.now()}).where(eq(users.id,fresh.id));
+ await tx.insert(sessions).values({tokenHash:digest(raw),userId:fresh.id,expiresAt:Date.now()+ttl,createdAt:Date.now()});
+ return fresh;
+ });
+ res.cookie(cookieName,raw,{...cookieOpts,maxAge:ttl});res.json({user:safeUser(user),impersonatedSchoolId:null});
 });
 app.post('/api/auth/logout',async(req,res)=>{const raw=req.cookies[cookieName];if(raw)await db.delete(sessions).where(eq(sessions.tokenHash,digest(raw)));res.clearCookie(cookieName,cookieOpts).json({ok:true});});
 app.get('/api/auth/me',auth,(req,res)=>res.json({user:safeUser(req.identity.user),impersonatedSchoolId:req.identity.session.impersonatedSchoolId}));
@@ -134,11 +158,14 @@ app.get('/api/tenant/students',auth,ready,tenant,async(req,res)=>res.json({schoo
 app.post('/api/tenant/students',auth,ready,tenant,async(req,res)=>{
  const input=z.object({number:z.string().trim().min(1).max(50),name:z.string().trim().min(2).max(150),className:z.string().trim().min(1).max(50)}).strict().parse(req.body),schoolId=req.school.id;
  const student=await db.transaction(async tx=>{
+ const [suite]=await tx.select().from(moduleStates).where(and(eq(moduleStates.schoolId,schoolId),eq(moduleStates.key,'edu:students')));if(suite)throw fail(409,'Gunakan direktori siswa Sangkara Edu');
  const [s]=await tx.select().from(schools).where(eq(schools.id,schoolId));if(!s||s.status==='SUSPENDED')throw fail(403,'Layanan ditangguhkan');
  const [n]=await tx.select({n:count()}).from(students).where(eq(students.schoolId,schoolId));if(n.n>=s.quota)throw fail(409,'Kuota siswa penuh');
  const [existing]=await tx.select({id:students.id}).from(students).where(and(eq(students.schoolId,schoolId),eq(students.number,input.number)));if(existing)throw fail(409,'Nomor siswa sudah digunakan');
  const record={id:randomUUID(),schoolId,...input,createdAt:Date.now()};await tx.insert(students).values(record);await log(tx,req.identity.user.id,schoolId,'STUDENT_CREATED');return record;
  });res.status(201).json(student);
 });
+registerMfa(app,{auth,ready,log,clearCookie:res=>res.clearCookie(cookieName,cookieOpts)});
+registerSuite(app,{auth,ready,superadmin,tenant,fail,log});
 app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint tidak ditemukan'}));
 app.use((err,req,res,next)=>{if(res.headersSent)return next(err);if(err instanceof ZodError)return res.status(400).json({error:'Data tidak valid',issues:err.issues.map(i=>({path:i.path,message:i.message}))});if(err.status&&err.status<500)return res.status(err.status).json({error:err.message});console.error('API error',err.code??err.name);res.status(500).json({error:'Terjadi kesalahan server'});});

@@ -5,9 +5,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
+import {request as httpRequest} from 'node:http';
 const dir=await mkdtemp(path.join(tmpdir(),'sangkara-edu-test-'));
 const env={...process.env,NODE_ENV:'test',TURSO_DATABASE_URL:'file:'+path.join(dir,'test.db'),TURSO_AUTH_TOKEN:'',APP_ORIGIN:'http://localhost:5173',SUPERADMIN_NAME:'Test Owner',SUPERADMIN_EMAIL:'owner@example.test',SUPERADMIN_INITIAL_PASSWORD:'test-only-owner-password'};
-Object.assign(process.env,env);
+Object.assign(process.env,env,{MFA_ENCRYPTION_KEY:'11'.repeat(32),TENANT_BASE_DOMAIN:'edu.example.test'});
 function command(args){const result=spawnSync(process.execPath,args,{env,encoding:'utf8'});assert.equal(result.status,0,result.stderr||result.stdout);}
 test('platform auth, two isolated schools, quota, reset, suspend and impersonation',async t=>{
  t.after(async()=>{await rm(dir,{recursive:true,force:true});});
@@ -22,6 +23,10 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  function browser(){
  let cookie='';
  return async(method,route,body,expected=200,extra={})=>{
+ if(extra.Host){
+ const response=await new Promise((resolve,reject)=>{const req=httpRequest(base+route,{method,headers:{Origin:env.APP_ORIGIN,...extra}},res=>{let raw='';res.setEncoding('utf8');res.on('data',chunk=>raw+=chunk);res.on('end',()=>resolve({status:res.statusCode,value:JSON.parse(raw)}));});req.on('error',reject);req.end();});
+ assert.equal(response.status,expected,method+' '+route+' '+JSON.stringify(response.value));return response.value;
+ }
  const response=await fetch(base+route,{method,headers:{Origin:env.APP_ORIGIN,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined});
  const value=await response.json();
  const set=response.headers.get('set-cookie');
@@ -79,4 +84,98 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  await alpha('GET','/tenant/students',undefined,403);
  const publicSchool=await visitor('GET','/public/schools/alpha');assert.equal(publicSchool.slug,'alpha');assert.equal('quota' in publicSchool,false);assert.equal('students' in publicSchool,false);
  assert.equal((await beta('GET','/tenant/students')).students[0].name,'Synthetic Beta');
+
+ // Suite upgrade: preserve old records, provision demo, enforce scoped role accounts.
+ await beta('POST','/suite/tenant/initialize');
+ const bw=await beta('GET','/suite/tenant/workspace');
+ assert.equal(bw.workspace.students[0].name,'Synthetic Beta');
+ assert.equal(bw.workspace.students.length,1);
+ await beta('PUT','/suite/tenant/workspace',{schoolId:a.school.id,changes:{}},403);
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{students:{version:bw.versions.students,state:[...bw.workspace.students,{...bw.workspace.students[0],id:'extra',nisn:'EXTRA'}]}}},409);
+ await beta('POST','/tenant/students',{...student,number:'TEST-003'},409);
+ const announcement={id:'notice-1',title:'Test announcement',content:'Synthetic notice',audience:'Seluruh Civitas',priority:'Informasi',createdAt:'2026-11-28'};
+ const changeBody={schoolId:b.school.id,changes:{announcements:{version:bw.versions.announcements,state:[announcement]}}};
+ const saved=await beta('PUT','/suite/tenant/workspace',changeBody);
+ assert.equal(saved.versions.announcements,bw.versions.announcements+1);
+ await beta('PUT','/suite/tenant/workspace',changeBody,409);
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{'account:forged':{version:1,state:{}}}},400);
+ const studentAccount=await beta('POST','/suite/tenant/accounts',{fullName:'Student Beta',email:'student-beta@example.test',role:'STUDENT',personId:bw.workspace.students[0].id},201);
+ await beta('POST','/suite/tenant/accounts',{fullName:'Wrong person',email:'wrong-person@example.test',role:'STUDENT',personId:'not-in-tenant'},400);
+ const learner=browser();
+ await login(learner,studentAccount.credential.adminEmail,studentAccount.credential.plainPassword);
+ await change(learner,studentAccount.credential.plainPassword,'learner-changed-password');
+ await login(learner,studentAccount.credential.adminEmail,'learner-changed-password');
+ await learner('GET','/suite/tenant/workspace',undefined,403);
+ await learner('GET','/suite/overview',undefined,403);
+ const learnerView=await learner('GET','/suite/portal/me');assert.equal(learnerView.person.name,'Synthetic Beta');assert.equal('students' in learnerView.sections,false);assert.equal('cbtExams' in learnerView.sections,false);
+ assert.equal(learnerView.sections.announcements[0].title,announcement.title);
+ await visitor('GET','/suite/tenant/workspace',undefined,401);
+ const demoInput={name:'Synthetic Demo School',slug:'suite-demo',level:'SMA',address:'Synthetic address',email:'suite-demo@example.test',accentColor:'#1E3A8A',planTier:'Starter',studentQuota:150,status:'Aktif',principalName:'Synthetic Principal',phone:'',accreditation:'',adminFullName:'Synthetic Admin',adminEmail:'suite-admin@example.test',demo:true};
+ const demo=await owner('POST','/suite/schools',demoInput,201);assert.ok(demo.credential.plainPassword);
+ const overview=await owner('GET','/suite/overview');const ds=overview.schools.find(s=>s.slug==='suite-demo');assert.ok(ds.studentCount>1);
+ const publicDemo=await visitor('GET','/suite/public/suite-demo');assert.ok(publicDemo.articles.length);assert.equal('workspace' in publicDemo,false);assert.equal('students' in publicDemo,false);assert.ok(publicDemo.teachers.every(t=>!('email' in t)&&!('phone' in t)));
+ const application=await visitor('POST','/suite/public/suite-demo/ppdb',{fullName:'Synthetic Applicant',nisn:'1234567890',gender:'L',originSchool:'Synthetic School',track:'Zonasi',averageScore:85,parentName:'Synthetic Parent',parentPhone:'0800000000'},201);assert.ok(application.regNumber);
+ const publicAgain=await visitor('GET','/suite/public/suite-demo');assert.equal('ppdbApplicants' in publicAgain,false);
+ await owner('POST','/suite/billing/'+ds.id,{period:'2026-12',amount:350000,dueDate:'2026-12-31'},201);
+ await owner('POST','/suite/billing/'+ds.id,{period:'2026-12',amount:350000,dueDate:'2026-12-31'},409);
+ const bill=(await owner('GET','/suite/billing')).find(s=>s.schoolId===ds.id).invoices[0];
+ await owner('POST','/suite/billing/'+ds.id+'/'+bill.id+'/paid',{reference:'TEST-ONLY'});
+ assert.equal((await owner('GET','/suite/billing')).find(s=>s.schoolId===ds.id).invoices[0].status,'PAID');
+ await learner('GET','/suite/billing',undefined,403);
+
+ await learner('POST','/suite/portal/attendance',{studentId:bw.workspace.students[0].id,date:'2026-11-25',status:'Hadir'},403);
+ await learner('POST','/suite/portal/grades',{studentId:bw.workspace.students[0].id,component:'uts',value:100},403);
+ await learner('POST','/suite/portal/submissions',{assignmentId:'not-in-class',fileName:'test.pdf',referenceLink:'https://example.test/test.pdf'},403);
+ await learner('POST','/suite/portal/letters',{type:'Surat Keterangan Siswa Aktif',purpose:'Test only'},201);
+ assert.equal((await learner('GET','/suite/portal/me')).sections.officialLetters.length,1);
+ // Student exam questions never contain the correct index; final score comes from server.
+ const fresh=await beta('GET','/suite/tenant/workspace');
+ const ex={id:'test-exam',title:'Synthetic Exam',subject:'Matematika',classGroup:fresh.workspace.students[0].classGroup,teacherName:'Test teacher',durationMinutes:5,targetGradeComponent:'uts',status:'Aktif',questions:[{id:'q1',prompt:'1+1?',options:['1','2'],correctIndex:1}]};
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{cbtExams:{version:fresh.versions.cbtExams,state:[ex]}}});
+ const exam=await learner('POST','/suite/portal/exams/test-exam/start');assert.equal('correctIndex' in exam.questions[0],false);
+ const score=await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]});assert.equal(score.score,100);
+ await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]},409);
+ assert.equal((await learner('GET','/suite/portal/me')).sections.grades[0].uts,100);
+
+ // MFA setup uses a dedicated synthetic key and never cloud credentials.
+ const beforeMfa=await owner('GET','/auth/mfa/status');assert.equal(beforeMfa.configured,true);assert.equal(beforeMfa.enabled,false);
+ const setup=await owner('POST','/auth/mfa/setup',{currentPassword:'owner-changed-password'});
+ const {totpCode,verifyTotp}=await import('../server/mfa.js');
+ const step=Math.floor(Date.now()/30000),code=totpCode(setup.secret,step);
+ assert.equal(verifyTotp(setup.secret,code,step*30000),step);
+ assert.equal(verifyTotp(setup.secret,code,step*30000,step),null);
+ const enabled=await owner('POST','/auth/mfa/enable',{code});assert.equal(enabled.recoveryCodes.length,8);
+ await owner('GET','/auth/me',undefined,401);
+ await login(owner,env.SUPERADMIN_EMAIL,'owner-changed-password',401);
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[0]});
+ assert.equal((await owner('GET','/auth/mfa/status')).recoveryRemaining,7);
+ await owner('POST','/auth/logout');
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[0]},401);
+ await owner('POST','/auth/login',{email:env.SUPERADMIN_EMAIL,password:'owner-changed-password',otp:enabled.recoveryCodes[1]});
+ assert.equal((await owner('GET','/auth/mfa/status')).recoveryRemaining,6);
+ await owner('POST','/auth/mfa/disable',{currentPassword:'owner-changed-password',code:enabled.recoveryCodes[2]});
+ await owner('GET','/auth/me',undefined,401);
+ await login(owner,env.SUPERADMIN_EMAIL,'owner-changed-password');
+ assert.equal((await owner('GET','/auth/mfa/status')).enabled,false);
+
+ // Domain routing, subscription metadata and teacher role isolation.
+ const domain=await visitor('GET','/suite/config');assert.equal(domain.tenantBaseDomain,'edu.example.test');
+ await visitor('POST','/auth/logout',undefined,200,{Origin:'https://alpha.edu.example.test',Host:'alpha.edu.example.test'});
+ await visitor('POST','/auth/logout',undefined,403,{Origin:'https://unknown.edu.example.test',Host:'unknown.edu.example.test'});
+ await visitor('POST','/auth/logout',undefined,403,{Origin:'https://alpha.edu.example.test',Host:'different.edu.example.test'});
+ await owner('PUT','/suite/billing/'+ds.id+'/subscription',{billingCycle:'yearly',renewalAt:'2027-12-01',trialEndsAt:'2026-12-01'});
+ const subscription=(await owner('GET','/suite/billing')).find(x=>x.schoolId===ds.id);
+ assert.equal(subscription.subscription.billingCycle,'yearly');assert.equal(subscription.monthlyPrice,350000);
+ await learner('PUT','/suite/billing/'+ds.id+'/subscription',{billingCycle:'monthly',renewalAt:'2027-01-01',trialEndsAt:''},403);
+ const teacherWorkspace=await beta('GET','/suite/tenant/workspace');
+ const teacherRecord={id:'test-teacher',nip:'TEST-T',name:'Synthetic Teacher',subject:'Matematika',homeroomClass:teacherWorkspace.workspace.students[0].classGroup,education:'S1',email:'teacher@example.test',phone:'',weeklyHours:10,status:'Tetap'};
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{teachers:{version:teacherWorkspace.versions.teachers,state:[teacherRecord]}}});
+ const teacherCred=await beta('POST','/suite/tenant/accounts',{fullName:teacherRecord.name,email:'teacher-beta@example.test',role:'TEACHER',personId:teacherRecord.id},201);
+ const teacher=browser();await login(teacher,teacherCred.credential.adminEmail,teacherCred.credential.plainPassword);await change(teacher,teacherCred.credential.plainPassword,'teacher-changed-password');await login(teacher,teacherCred.credential.adminEmail,'teacher-changed-password');
+ const teacherView=await teacher('GET','/suite/portal/me');assert.equal(teacherView.assignedStudents.length,1);assert.equal(teacherView.assignedStudents[0].name,'Synthetic Beta');
+ await teacher('POST','/suite/portal/grades',{studentId:bw.workspace.students[0].id,component:'tugas',value:88});
+ await teacher('POST','/suite/portal/attendance',{studentId:bw.workspace.students[0].id,date:'2026-11-25',status:'Hadir'});
+ await teacher('POST','/suite/portal/grades',{studentId:'unknown-student',component:'tugas',value:90},403);
+ await teacher('GET','/suite/tenant/workspace',undefined,403);
+ const learnerUpdated=await learner('GET','/suite/portal/me');assert.equal(learnerUpdated.sections.grades[0].tugas,88);assert.equal(learnerUpdated.sections.attendance[0].status,'Hadir');
 });

@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feat/saas-foundation]
+    branches: [main, feat/saas-foundation, feat/edu-suite]
 permissions:
   contents: read
 jobs:
