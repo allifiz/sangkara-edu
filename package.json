@@ -32,6 +32,6 @@
     "@vitejs/plugin-react": "^4.7.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   }
 }
