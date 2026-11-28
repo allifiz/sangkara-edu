@@ -6,7 +6,7 @@ import {db} from './db.js';
 import {schools,users,students,moduleStates,audit,sessions} from './schema.js';
 import {initialPassword,hashPassword} from './security.js';
 import {provision,prepareTenant,planQuotas} from './tenants.js';
-import {buildPersonalizedSchoolWorkspace} from '../src/server/workspaceSeed.ts';
+import {buildPersonalizedSchoolWorkspace} from './generated/workspaceSeed.js';
 const prefix='edu:';
 const keys=['academicCycle','articles','students','teachers','staff','attendance','lessonPlans','modules','assignments','submissions','grades','p5Assessments','scheduleConstraints','schedule','ppdbApplicants','tuitionBills','libraryBooks','bookLoans','announcements','counselingRecords','teachingJournals','academicEvents','auditLogs','cbtExams','cbtAttempts','extracurricularClubs','extracurricularMembers','uksVisits','officialLetters','facilityAssets','roomReservations','alumniRecords'];
 const objects=new Set(['academicCycle','scheduleConstraints','schedule']);

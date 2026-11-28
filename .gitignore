@@ -5,3 +5,5 @@ dist/
 !.env.example
 *.db
 *.db-*
+
+server/generated/
