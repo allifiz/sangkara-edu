@@ -52,6 +52,6 @@ test('workspace module search navigates real module shell',async({page})=>{
  });
  await page.goto('/');await expect(page.locator('[data-module=dashboard]')).toBeVisible();
  const search=page.getByRole('textbox',{name:'Cari modul'});
- if(!await search.isVisible())await page.getByRole('button',{name:/menu/i}).filter({visible:true}).first().click();
+ if(!await search.isVisible())await page.getByRole('button',{name:'Buka navigasi',exact:true}).click();
  await search.fill('perpustakaan');await page.getByRole('navigation',{name:'Navigasi sistem manajemen sekolah'}).getByRole('button',{name:/perpustakaan/i}).click();await expect(page.locator('[data-module=library]')).toBeVisible();await expect(page.getByText('Judul koleksi',{exact:true})).toBeVisible();await noOverflow(page);
 });
