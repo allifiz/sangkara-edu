@@ -1,0 +1,14 @@
+import { sqliteTable,text,integer,uniqueIndex,index,primaryKey,check } from 'drizzle-orm/sqlite-core';
+import {sql} from 'drizzle-orm';
+const id=()=>text('id').primaryKey().notNull();
+const created=()=>integer('created_at').notNull();
+export const schools=sqliteTable('schools',{
+ id:id(),slug:text('slug').notNull().unique(),name:text('name').notNull(),level:text('level').notNull(),address:text('address').notNull(),email:text('email').notNull(),accent:text('accent').notNull(),plan:text('plan',{enum:['Starter','Pro','Enterprise']}).notNull(),quota:integer('student_quota').notNull(),status:text('status',{enum:['ACTIVE','TRIAL','SUSPENDED']}).notNull(),createdAt:created()
+},t=>[check('quota_positive',sql`${t.quota}>0`),check('school_status',sql`${t.status} in ('ACTIVE','TRIAL','SUSPENDED')`),check('school_plan',sql`${t.plan} in ('Starter','Pro','Enterprise')`)]);
+export const users=sqliteTable('users',{
+ id:id(),schoolId:text('school_id').references(()=>schools.id),name:text('full_name').notNull(),email:text('email').notNull().unique(),passwordHash:text('password_hash').notNull(),role:text('role',{enum:['SUPERADMIN','SCHOOL_ADMIN','TEACHER','STUDENT','PARENT','STAFF']}).notNull(),active:integer('is_active',{mode:'boolean'}).notNull().default(true),mustChange:integer('must_change_password',{mode:'boolean'}).notNull().default(true),lastLogin:integer('last_login_at'),createdAt:created()
+},t=>[index('users_school_idx').on(t.schoolId),check('user_scope',sql`(${t.role}='SUPERADMIN' and ${t.schoolId} is null) or (${t.role} in ('SCHOOL_ADMIN','TEACHER','STUDENT','PARENT','STAFF') and ${t.schoolId} is not null)`)]);
+export const sessions=sqliteTable('sessions',{tokenHash:text('token_hash').primaryKey().notNull(),userId:text('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),impersonatedSchoolId:text('impersonated_school_id').references(()=>schools.id),expiresAt:integer('expires_at').notNull(),createdAt:created()},t=>[index('sessions_user_idx').on(t.userId)]);
+export const students=sqliteTable('students',{id:id(),schoolId:text('school_id').notNull().references(()=>schools.id),number:text('student_number').notNull(),name:text('name').notNull(),className:text('class_name').notNull(),createdAt:created()},t=>[uniqueIndex('student_number_tenant').on(t.schoolId,t.number)]);
+export const moduleStates=sqliteTable('school_module_states',{schoolId:text('school_id').notNull().references(()=>schools.id),key:text('module_key').notNull(),state:text('state_json',{mode:'json'}).notNull(),version:integer('version').notNull().default(1),updatedAt:integer('updated_at').notNull()},t=>[primaryKey({columns:[t.schoolId,t.key]})]);
+export const audit=sqliteTable('platform_audit_logs',{id:id(),actorId:text('actor_id').notNull().references(()=>users.id),schoolId:text('school_id').references(()=>schools.id),action:text('action').notNull(),createdAt:created()});
