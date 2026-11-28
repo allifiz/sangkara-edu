@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CreditCard,
   Download,
@@ -10,6 +10,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {useSaas} from '../../context/SaasContext';
+import {DirectoryAccountCell, AccountOptions} from './DirectoryAccounts';
 import { useSchool } from '../../context/SchoolContext';
 import { ClassGroup, StaffMember, Student, Teacher } from '../../types/school';
 import { downloadCsv } from '../../utils/exportCsv';
@@ -65,6 +67,14 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
     pushToast,
   } = useSchool();
 
+  const {tenantApi,createDirectoryRecord,showIssuedCredentials}=useSaas();
+  const [accounts,setAccounts]=useState<any[]>([]);
+  const [accountError,setAccountError]=useState('');
+  const [accountLoading,setAccountLoading]=useState(true);
+  const [newAccount,setNewAccount]=useState(false),[loginEmail,setLoginEmail]=useState(''),[parentAccount,setParentAccount]=useState(false),[parentEmail,setParentEmail]=useState('');
+  const [saving,setSaving]=useState(false),[formError,setFormError]=useState('');
+  const reloadAccounts=async()=>{if(!tenantSchool||activeRole!=='admin')return;setAccountLoading(true);try{setAccounts(await tenantApi('/suite/tenant/accounts'));setAccountError('');}catch(e:any){setAccountError(e.message);}finally{setAccountLoading(false);}};
+  useEffect(()=>{reloadAccounts();},[tenantSchool?.id,mode]);
   const [search, setSearch] = useState('');
   const [filterKey, setFilterKey] = useState('Semua');
   const [showFormModal, setShowFormModal] = useState(false);
@@ -164,7 +174,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
   }, [staff, search, filterKey]);
 
   const openAddModal = () => {
-    setEditingId(null);
+    setEditingId(null);setNewAccount(false);setParentAccount(false);setLoginEmail('');setParentEmail('');setFormError('');
     setSNisn('');
     setSName('');
     setSClass('XI MIPA 1');
@@ -281,8 +291,19 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
     pushToast('Berkas CSV diunduh', `Data ${meta.title} siap dibuka di Microsoft Excel / Sheets.`);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(saving)return;
+    setFormError('');
+    const create=async(payload:any)=>{
+      const role=mode==='students'?'STUDENT':mode==='teachers'?'TEACHER':'STAFF';
+      const requests:any[]=[];
+      if(newAccount)requests.push({role,email:loginEmail.trim(),fullName:payload.name});
+      if(mode==='students'&&parentAccount){if(!sParent.trim())throw new Error('Nama orang tua/wali wajib diisi untuk membuat akun wali.');requests.push({role:'PARENT',email:parentEmail.trim(),fullName:sParent.trim()});}
+      await createDirectoryRecord(mode,payload,requests);
+    };
+    setSaving(true);
+    try{
     if (mode === 'students') {
       if (!sName.trim() || !sNisn.trim()) return;
       const payload = {
@@ -291,14 +312,14 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         classGroup: sClass,
         gender: sGender,
         parentName: sParent.trim() || 'Wali Murid',
-        parentPhone: sPhone.trim() || '0812-0000-0000',
-        email: `${sName.trim().toLowerCase().replace(/[^a-z]+/g, '.')}@cendekia.sch.id`,
+        parentPhone: sPhone.trim(),
+        email: editingId?(students.find(x=>x.id===editingId)?.email??''):(newAccount?loginEmail.trim():''),
         status: sStatus,
       };
       if (editingId) {
         updateStudent(editingId, payload);
       } else {
-        addStudent(payload);
+        if(tenantSchool)await create(payload);else addStudent(payload);
       }
     } else if (mode === 'teachers') {
       if (!tName.trim() || !tNip.trim()) return;
@@ -307,15 +328,15 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         name: tName.trim(),
         subject: tSubject,
         education: tEdu.trim() || 'S1 Pendidikan',
-        email: `${tName.trim().toLowerCase().replace(/[^a-z]+/g, '.')}@cendekia.sch.id`,
-        phone: tPhone.trim() || '0812-0000-0000',
+        email: editingId?(teachers.find(x=>x.id===editingId)?.email??''):(newAccount?loginEmail.trim():''),
+        phone: tPhone.trim(),
         weeklyHours: Number(tHours) || 18,
         status: tStatus,
       };
       if (editingId) {
         updateTeacher(editingId, payload);
       } else {
-        addTeacher(payload);
+        if(tenantSchool)await create(payload);else addTeacher(payload);
       }
     } else {
       if (!stName.trim() || !stPosition.trim()) return;
@@ -324,19 +345,20 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         name: stName.trim(),
         division: stDivision,
         position: stPosition.trim(),
-        email: `${stName.trim().toLowerCase().replace(/[^a-z]+/g, '.')}@cendekia.sch.id`,
-        phone: stPhone.trim() || '0812-0000-0000',
+        email: editingId?(staff.find(x=>x.id===editingId)?.email??''):(newAccount?loginEmail.trim():''),
+        phone: stPhone.trim(),
         shift: stShift,
         status: stStatus,
       };
       if (editingId) {
         updateStaff(editingId, payload);
       } else {
-        addStaff(payload);
+        if(tenantSchool)await create(payload);else addStaff(payload);
       }
     }
     setShowFormModal(false);
     setSelectedItem(null);
+    }catch(e:any){setFormError(e.message);}finally{setSaving(false);}
   };
 
   const handleConfirmDelete = () => {
@@ -459,6 +481,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         </div>
       </div>
 
+      {accountError&&<p role="alert" className="text-xs text-red-700">{accountError} <button onClick={reloadAccounts}>Coba lagi</button></p>}
       {/* High-Density Data Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -473,13 +496,13 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                   <th className="py-3 px-4 font-medium text-right">Kehadiran</th>
                   <th className="py-3 px-4 font-medium text-right">Rata-Rata</th>
                   <th className="py-3 px-4 font-medium text-right">Status</th>
-                  {canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
+                  {tenantSchool&&activeRole==='admin'&&<th className="py-3 px-4 font-medium">Akun login</th>}{canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={canManage ? 8 : 7} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={(canManage ? 8 : 7)+(tenantSchool&&activeRole==='admin'?1:0)} className="py-10 text-center text-sm text-slate-500">
                       Tidak ada data siswa yang cocok dengan filter pencarian.
                     </td>
                   </tr>
@@ -505,6 +528,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                       <td className="py-3 px-4 text-xs text-right font-medium text-[#15803D]">
                         {s.status}
                       </td>
+                      {tenantSchool&&activeRole==='admin'&&<td className="py-3 px-4" onClick={e=>e.stopPropagation()}><DirectoryAccountCell person={s} roles={['student','parent']} accounts={accounts} schoolId={tenantSchool.id} api={tenantApi} loading={accountLoading} error={accountError} reload={reloadAccounts} showCredentials={showIssuedCredentials}/></td>}
                       {canManage && (
                         <td
                           className="py-3 px-4 text-right whitespace-nowrap"
@@ -545,13 +569,13 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                   <th className="py-3 px-4 font-medium">Wali Kelas</th>
                   <th className="py-3 px-4 font-medium text-right">Beban JP/Mgg</th>
                   <th className="py-3 px-4 font-medium text-right">Kepegawaian</th>
-                  {canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
+                  {tenantSchool&&activeRole==='admin'&&<th className="py-3 px-4 font-medium">Akun login</th>}{canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredTeachers.length === 0 ? (
                   <tr>
-                    <td colSpan={canManage ? 7 : 6} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={(canManage ? 7 : 6)+(tenantSchool&&activeRole==='admin'?1:0)} className="py-10 text-center text-sm text-slate-500">
                       Tidak ada data guru yang cocok dengan filter pencarian.
                     </td>
                   </tr>
@@ -576,6 +600,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                       <td className="py-3 px-4 text-xs text-right font-medium text-slate-700">
                         {t.status}
                       </td>
+                      {tenantSchool&&activeRole==='admin'&&<td className="py-3 px-4" onClick={e=>e.stopPropagation()}><DirectoryAccountCell person={t} roles={['teacher']} accounts={accounts} schoolId={tenantSchool.id} api={tenantApi} loading={accountLoading} error={accountError} reload={reloadAccounts} showCredentials={showIssuedCredentials}/></td>}
                       {canManage && (
                         <td
                           className="py-3 px-4 text-right whitespace-nowrap"
@@ -616,13 +641,13 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                   <th className="py-3 px-4 font-medium">Jabatan</th>
                   <th className="py-3 px-4 font-medium">Jam Kerja</th>
                   <th className="py-3 px-4 font-medium text-right">Status</th>
-                  {canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
+                  {tenantSchool&&activeRole==='admin'&&<th className="py-3 px-4 font-medium">Akun login</th>}{canManage && <th className="py-3 px-4 font-medium text-right">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredStaff.length === 0 ? (
                   <tr>
-                    <td colSpan={canManage ? 7 : 6} className="py-10 text-center text-sm text-slate-500">
+                    <td colSpan={(canManage ? 7 : 6)+(tenantSchool&&activeRole==='admin'?1:0)} className="py-10 text-center text-sm text-slate-500">
                       Tidak ada data staf yang cocok dengan filter pencarian.
                     </td>
                   </tr>
@@ -645,6 +670,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                       <td className="py-3 px-4 text-xs text-right font-medium text-[#15803D]">
                         {st.status}
                       </td>
+                      {tenantSchool&&activeRole==='admin'&&<td className="py-3 px-4" onClick={e=>e.stopPropagation()}><DirectoryAccountCell person={st} roles={['staff']} accounts={accounts} schoolId={tenantSchool.id} api={tenantApi} loading={accountLoading} error={accountError} reload={reloadAccounts} showCredentials={showIssuedCredentials}/></td>}
                       {canManage && (
                         <td
                           className="py-3 px-4 text-right whitespace-nowrap"
@@ -852,10 +878,10 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
       {showFormModal && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4"
-          onClick={() => setShowFormModal(false)}
+          onClick={() => !saving&&setShowFormModal(false)}
         >
           <div
-            className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-xl"
+            className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-xl max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
@@ -864,7 +890,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
               </h2>
               <button
                 type="button"
-                onClick={() => setShowFormModal(false)}
+                onClick={() => !saving&&setShowFormModal(false)}
                 aria-label="Tutup modal"
                 className="text-slate-400 hover:text-slate-700 cursor-pointer"
               >
@@ -1178,19 +1204,21 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
                 </>
               )}
 
+              {!editingId&&tenantSchool&&<AccountOptions mode={mode} enabled={newAccount} setEnabled={setNewAccount} email={loginEmail} setEmail={setLoginEmail} parentEnabled={parentAccount} setParentEnabled={setParentAccount} parentEmail={parentEmail} setParentEmail={setParentEmail}/>}
+              {formError&&<p role="alert" className="text-sm text-red-700">{formError}</p>}
               <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setShowFormModal(false)}
+                  onClick={() => !saving&&setShowFormModal(false)}
                   className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
-                  type="submit"
+                  type="submit" disabled={saving}
                   className="px-4 py-2 text-xs font-medium bg-[#1E3A8A] hover:bg-[#172E6E] text-white rounded-md transition-colors cursor-pointer"
                 >
-                  {editingId ? 'Simpan Perubahan' : 'Simpan Data'}
+                  {saving?'Menyimpan…':editingId ? 'Simpan Perubahan' : newAccount||parentAccount?'Simpan Data & Akun':'Simpan Data'}
                 </button>
               </div>
             </form>

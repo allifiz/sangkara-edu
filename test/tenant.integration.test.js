@@ -178,4 +178,20 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  await teacher('POST','/suite/portal/grades',{studentId:'unknown-student',component:'tugas',value:90},403);
  await teacher('GET','/suite/tenant/workspace',undefined,403);
  const learnerUpdated=await learner('GET','/suite/portal/me');assert.equal(learnerUpdated.sections.grades[0].tugas,88);assert.equal(learnerUpdated.sections.attendance[0].status,'Hadir');
+
+ // Atomic directory provisioning with distinct student and guardian logins.
+ const dw=await beta('GET','/suite/tenant/workspace');
+ const teacherRecordNew={nip:'NIP-NEW-ATOMIC',name:'New teacher',subject:'Matematika',education:'S1',email:'new-teacher@example.test',phone:'',weeklyHours:20,status:'Tetap'};
+ const makeTeacher={schoolId:b.school.id,version:dw.versions.teachers,record:teacherRecordNew,accounts:[{role:'TEACHER',fullName:'New teacher',email:'new-teacher@example.test'}]};
+ await beta('POST','/suite/tenant/directory/teachers',{...makeTeacher,schoolId:a.school.id},403);
+ const created=await beta('POST','/suite/tenant/directory/teachers',makeTeacher,201);
+ assert.equal(created.credentials.length,1);
+ const accounts=await beta('GET','/suite/tenant/accounts');const linked=accounts.find(x=>x.personId===created.record.id);assert.equal(linked.role,'teacher');
+ await beta('POST','/suite/tenant/accounts',{role:'TEACHER',fullName:'Duplicate',email:'duplicate@example.test',personId:created.record.id},409);
+ await beta('POST','/suite/tenant/directory/teachers',{...makeTeacher,version:created.version,record:{...teacherRecordNew,nip:'NIP-ROLLBACK'}},409);
+ assert.equal((await beta('GET','/suite/tenant/workspace')).workspace.teachers.some(x=>x.nip==='NIP-ROLLBACK'),false);
+ await beta('PATCH','/suite/tenant/accounts/'+linked.id,{schoolId:b.school.id,active:false});
+ await beta('PATCH','/suite/tenant/accounts/'+linked.id,{schoolId:b.school.id,active:true});
+ await beta('POST','/suite/tenant/accounts/'+linked.id+'/reset',{schoolId:b.school.id});
+ await learner('POST','/suite/tenant/accounts/'+linked.id+'/reset',{schoolId:b.school.id},403);
 });
