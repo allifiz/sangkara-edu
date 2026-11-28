@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {buildPersonalizedSchoolWorkspace} from '../server/generated/workspaceSeed.js';
 const school={id:'test-school',slug:'sma-cendekia',name:'SMA Cendekia Nusantara',level:'SMA',address:'Alamat demo',email:'demo@example.test',accentColor:'#1e3a8a',status:'Trial',demo:true,studentCount:1};
 const owner={user:{id:'owner',name:'Demo Owner',email:'owner@example.test',role:'SUPERADMIN',mustChange:false,schoolId:null},impersonatedSchoolId:null};
 async function mockApi(page){
@@ -34,4 +35,23 @@ test('student portal separates data and actions',async({page})=>{
  return route.fulfill({status:404,json:{error:'Not mocked'}});
  });
  await page.goto('/');await expect(page.getByRole('heading',{name:'Siswa Demo'})).toBeVisible();await expect(page.getByRole('button',{name:'Ringkasan & data'})).toHaveAttribute('aria-pressed','true');await page.getByRole('button',{name:'Tugas & ujian',exact:true}).click();await expect(page.getByRole('heading',{name:'Kumpulkan tugas'})).toBeVisible();await expect(page.getByRole('heading',{name:'Ujian berbasis komputer'})).toBeVisible();await noOverflow(page);await page.getByRole('button',{name:'Ringkasan & data'}).click();await expect(page.getByRole('heading',{name:'Presensi',exact:true})).toBeVisible();
+});
+test('product explorer switches illustrative roles',async({page})=>{
+ await mockApi(page);await page.goto('/');const explorer=page.getByRole('region',{name:'Jelajahi antarmuka produk'});await expect(explorer.getByRole('heading',{name:'Ringkasan operasional'})).toBeVisible();await explorer.getByRole('button',{name:'Guru',exact:true}).click();await expect(explorer.getByRole('heading',{name:'Ruang kerja pengajaran'})).toBeVisible();await explorer.getByRole('button',{name:'Orang tua',exact:true}).click();await expect(explorer.getByRole('heading',{name:'Perkembangan anak'})).toBeVisible();await noOverflow(page);
+});
+test('workspace module search navigates real module shell',async({page})=>{
+ const profile={...school,status:'Aktif',studentQuota:150,planTier:'Starter',principalName:'Kepala Demo',teacherCount:0,articleCount:0};
+ const workspace=buildPersonalizedSchoolWorkspace(profile);const versions=Object.fromEntries(Object.keys(workspace).map(k=>[k,1]));
+ await page.route('**/api/**',async route=>{
+ const path=new URL(route.request().url()).pathname;
+ if(path==='/api/auth/me')return route.fulfill({json:{user:{id:'school-admin',name:'Admin Demo',email:'admin@example.test',role:'SCHOOL_ADMIN',mustChange:false,schoolId:'test-school'},impersonatedSchoolId:null}});
+ if(path==='/api/suite/config')return route.fulfill({json:{tenantBaseDomain:null}});
+ if(path==='/api/suite/tenant/initialize')return route.fulfill({json:{ok:true}});
+ if(path==='/api/suite/tenant/workspace')return route.fulfill({json:route.request().method()==='PUT'?{versions}:{school:profile,workspace,versions}});
+ return route.fulfill({status:404,json:{error:'Not mocked'}});
+ });
+ await page.goto('/');await expect(page.locator('[data-module=dashboard]')).toBeVisible();
+ const search=page.getByRole('textbox',{name:'Cari modul'});
+ if(!await search.isVisible())await page.getByRole('button',{name:/menu/i}).filter({visible:true}).first().click();
+ await search.fill('perpustakaan');await page.getByRole('navigation',{name:'Navigasi sistem manajemen sekolah'}).getByRole('button',{name:/perpustakaan/i}).click();await expect(page.locator('[data-module=library]')).toBeVisible();await expect(page.getByText('Judul koleksi',{exact:true})).toBeVisible();await noOverflow(page);
 });
