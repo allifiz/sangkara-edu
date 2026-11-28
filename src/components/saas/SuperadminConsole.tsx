@@ -427,14 +427,12 @@ export function SuperadminConsole() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+    <div className="se-console min-h-screen bg-[#F8FAFC] text-slate-900 flex">
       {/* Left Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen">
+      <aside className="se-console-sidebar hidden lg:flex w-64 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen">
         <div className="h-16 px-5 border-b border-slate-200 flex items-center">
           <div>
-            <p className="font-serif text-base font-semibold text-slate-900 tracking-tight">
-              Sangkara Edu
-            </p>
+            <p className="se-console-brand font-serif text-base font-semibold text-slate-900 tracking-tight">Sangkara Edu<span> / Platform</span></p>
             <p className="text-[11px] text-slate-500">Superadmin Console</p>
           </div>
         </div>
@@ -442,6 +440,7 @@ export function SuperadminConsole() {
         <nav className="flex-1 px-3 py-5 space-y-1" aria-label="Navigasi Superadmin">
           <button
             type="button"
+            aria-current={activeSection === 'tenants' ? 'page' : undefined}
             onClick={() => setActiveSection('tenants')}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
               activeSection === 'tenants'
@@ -455,6 +454,7 @@ export function SuperadminConsole() {
 
           <button
             type="button"
+            aria-current={activeSection === 'audits' ? 'page' : undefined}
             onClick={() => setActiveSection('audits')}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
               activeSection === 'audits'
@@ -594,8 +594,9 @@ export function SuperadminConsole() {
             </div>
           )}
 
+          <div className="se-console-intro"><div><p>PLATFORM / OPERASIONAL</p><h1>{activeSection === 'tenants' ? 'Ruang kerja platform' : 'Riwayat aktivitas'}</h1><span>{activeSection === 'tenants' ? 'Kelola institusi, paket, dan akses sekolah dalam satu tempat.' : 'Tinjau perubahan dan aktivitas penting pada platform.'}</span></div><ShieldCheck className="w-9 h-9 shrink-0 text-slate-400 hidden sm:block"/></div>
           {/* 4-Column Tabular SaaS KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="se-console-metrics grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-5">
               <p className="text-xs text-slate-500">Total Sekolah Terdaftar</p>
               <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums mt-2">

@@ -596,7 +596,7 @@ export function InternalLayout() {
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200">
+    <div className="se-workspace-sidebar flex flex-col h-full bg-white border-r border-slate-200">
       {/* Brand Header */}
       <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between shrink-0">
         <button
@@ -605,7 +605,7 @@ export function InternalLayout() {
           className="text-left min-w-0 cursor-pointer flex items-center gap-2.5"
         >
           <span
-            className="w-2.5 h-7 rounded-sm shrink-0"
+            className="w-2.5 h-9 rounded-sm shrink-0"
             style={{ backgroundColor: schoolAccent }}
             aria-hidden="true"
           />
@@ -640,7 +640,7 @@ export function InternalLayout() {
 
           return (
             <div key={group.label}>
-              <p className="px-3 text-[11px] font-medium text-slate-400 mb-1.5">{group.label}</p>
+              <p className="se-sidebar-label px-3 text-[11px] font-medium text-slate-400 mb-1.5">{group.label}</p>
               <div className="space-y-0.5">
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
@@ -648,6 +648,7 @@ export function InternalLayout() {
                   return (
                     <button
                       key={item.id}
+                      aria-current={isActive ? 'page' : undefined}
                       type="button"
                       onClick={() => {
                         setActiveTab(item.id);
@@ -681,7 +682,7 @@ export function InternalLayout() {
           </p>
           {tenantSchool && (
             <p className="font-mono text-[10px] text-slate-400 truncate mt-0.5">
-              {tenantSchool.slug}.{BASE_DOMAIN}
+              Portal: {tenantSchool.slug}
             </p>
           )}
         </div>
@@ -729,7 +730,7 @@ export function InternalLayout() {
   );
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+    <div className="se-workspace min-h-screen bg-[#F8FAFC] text-slate-900 flex">
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen no-print">
         {sidebarContent}

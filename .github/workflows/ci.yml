@@ -1,9 +1,9 @@
 name: Sangkara Edu CI
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/edu-suite]
   push:
-    branches: [main, feat/saas-foundation, feat/edu-suite]
+    branches: [main, feat/saas-foundation, feat/edu-suite, feat/edu-ui-refinement]
 permissions:
   contents: read
 jobs:
