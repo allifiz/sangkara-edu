@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {once} from 'node:events';
+import {request as httpRequest} from 'node:http';
 const dir=await mkdtemp(path.join(tmpdir(),'sangkara-edu-test-'));
 const env={...process.env,NODE_ENV:'test',TURSO_DATABASE_URL:'file:'+path.join(dir,'test.db'),TURSO_AUTH_TOKEN:'',APP_ORIGIN:'http://localhost:5173',SUPERADMIN_NAME:'Test Owner',SUPERADMIN_EMAIL:'owner@example.test',SUPERADMIN_INITIAL_PASSWORD:'test-only-owner-password'};
 Object.assign(process.env,env,{MFA_ENCRYPTION_KEY:'11'.repeat(32),TENANT_BASE_DOMAIN:'edu.example.test'});
@@ -22,6 +23,10 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  function browser(){
  let cookie='';
  return async(method,route,body,expected=200,extra={})=>{
+ if(extra.Host){
+ const response=await new Promise((resolve,reject)=>{const req=httpRequest(base+route,{method,headers:{Origin:env.APP_ORIGIN,...extra}},res=>{let raw='';res.setEncoding('utf8');res.on('data',chunk=>raw+=chunk);res.on('end',()=>resolve({status:res.statusCode,value:JSON.parse(raw)}));});req.on('error',reject);req.end();});
+ assert.equal(response.status,expected,method+' '+route+' '+JSON.stringify(response.value));return response.value;
+ }
  const response=await fetch(base+route,{method,headers:{Origin:env.APP_ORIGIN,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined});
  const value=await response.json();
  const set=response.headers.get('set-cookie');
