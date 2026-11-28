@@ -1,0 +1,2 @@
+# Cloud bootstrap
+Use a selected preview deployment build command `npm run build && npm run db:bootstrap` once, then restore normal build command. The migration checks the precise DB URL and refuses unknown tables. It creates schema only. Set SUPERADMIN_NAME, SUPERADMIN_EMAIL, SUPERADMIN_INITIAL_PASSWORD securely before running the one-time seed. No public default password. Initial SQL is hand-authored; create a reviewed Drizzle snapshot baseline before generating additional migrations.
