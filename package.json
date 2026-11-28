@@ -16,7 +16,8 @@
     "build:seed": "esbuild src/server/workspaceSeed.ts --bundle --platform=node --target=node22 --format=esm --outfile=server/generated/workspaceSeed.js",
     "pretest": "npm run build:seed",
     "preserver": "npm run build:seed",
-    "prestart": "npm run build:seed"
+    "prestart": "npm run build:seed",
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",
@@ -42,7 +43,8 @@
     "@vitejs/plugin-react": "^4.7.0",
     "tailwindcss": "^4.1.17",
     "@tailwindcss/vite": "^4.1.17",
-    "esbuild": "^0.25.12"
+    "esbuild": "^0.25.12",
+    "@playwright/test": "^1.51.1"
   },
   "engines": {
     "node": "22.x"
