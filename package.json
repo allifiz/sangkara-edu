@@ -17,7 +17,9 @@
     "pretest": "npm run build:seed",
     "preserver": "npm run build:seed",
     "prestart": "npm run build:seed",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "db:check-owner": "node server/owner-maintenance.js check",
+    "db:recover-owner": "node server/owner-maintenance.js recover"
   },
   "dependencies": {
     "@libsql/client": "^0.15.15",
