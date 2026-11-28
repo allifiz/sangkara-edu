@@ -74,7 +74,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
   const [newAccount,setNewAccount]=useState(false),[loginEmail,setLoginEmail]=useState(''),[parentAccount,setParentAccount]=useState(false),[parentEmail,setParentEmail]=useState('');
   const [saving,setSaving]=useState(false),[formError,setFormError]=useState('');
   const reloadAccounts=async()=>{if(!tenantSchool||activeRole!=='admin')return;setAccountLoading(true);try{setAccounts(await tenantApi('/suite/tenant/accounts'));setAccountError('');}catch(e:any){setAccountError(e.message);}finally{setAccountLoading(false);}};
-  useEffect(()=>{reloadAccounts();},[tenantSchool?.id,mode]);
+  useEffect(()=>{reloadAccounts();const refresh=()=>reloadAccounts();window.addEventListener('school-accounts-changed',refresh);return()=>window.removeEventListener('school-accounts-changed',refresh);},[tenantSchool?.id,mode]);
   const [search, setSearch] = useState('');
   const [filterKey, setFilterKey] = useState('Semua');
   const [showFormModal, setShowFormModal] = useState(false);
@@ -311,7 +311,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         name: sName.trim(),
         classGroup: sClass,
         gender: sGender,
-        parentName: sParent.trim() || 'Wali Murid',
+        parentName: sParent.trim(),
         parentPhone: sPhone.trim(),
         email: editingId?(students.find(x=>x.id===editingId)?.email??''):(newAccount?loginEmail.trim():''),
         status: sStatus,
@@ -330,7 +330,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
         education: tEdu.trim() || 'S1 Pendidikan',
         email: editingId?(teachers.find(x=>x.id===editingId)?.email??''):(newAccount?loginEmail.trim():''),
         phone: tPhone.trim(),
-        weeklyHours: Number(tHours) || 18,
+        weeklyHours: Number(tHours),
         status: tStatus,
       };
       if (editingId) {
@@ -341,7 +341,7 @@ export function DirectoryView({ mode, onOpenIdCard }: DirectoryViewProps) {
     } else {
       if (!stName.trim() || !stPosition.trim()) return;
       const payload = {
-        employeeId: stId.trim() || `STF-2026-0${staff.length + 1}`,
+        employeeId: stId.trim() || `STF-${crypto.randomUUID().slice(0,8).toUpperCase()}`,
         name: stName.trim(),
         division: stDivision,
         position: stPosition.trim(),

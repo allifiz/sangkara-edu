@@ -31,7 +31,7 @@ function App(){
  const refreshOverview=async()=>{setOverviewLoading(true);try{setOverview(await api('/suite/overview'));}catch(e){setError(e.message);}finally{setOverviewLoading(false);}};
  const move=(v)=>{setError('');setView(v);if(v!=='public')updateSlug(null);const url=new URL(location.href);if(v==='login')url.searchParams.set('login','1');else url.searchParams.delete('login');url.hash='';history.replaceState({},'',url);window.scrollTo({top:0,behavior:'instant'});};
  const openPublic=async(s)=>{if(!canLeave())return;setSlug(s);updateSlug(s);const url=new URL(location.href);url.searchParams.delete('login');url.hash='';history.replaceState({},'',url);setView('public');setError('');window.scrollTo({top:0,behavior:'instant'});};
- const canLeave=()=>{const x=sync.current;if(x?.running||x?.pending){setError('Penyimpanan masih berlangsung. Selesaikan sebelum berpindah halaman.');return false;}if(x?.blocked&&!confirm('Perubahan belum tersimpan. Tinggalkan halaman dan buang perubahan lokal?'))return false;return true;};
+ const canLeave=()=>{if(issued.length){setError('Simpan kredensial dan tutup dialog terlebih dahulu.');return false;}const x=sync.current;if(x?.running||x?.pending){setError('Penyimpanan masih berlangsung. Selesaikan sebelum berpindah halaman.');return false;}if(x?.blocked&&!confirm('Perubahan belum tersimpan. Tinggalkan halaman dan buang perubahan lokal?'))return false;return true;};
  const goGateway=()=>{if(canLeave())move('gateway');};
  const run=async(fn)=>{setBusy(true);setError('');try{return await fn();}catch(e){setError(e.message);return null;}finally{setBusy(false);}};
  const loadWorkspace=async()=>{

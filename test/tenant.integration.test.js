@@ -194,4 +194,15 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  await beta('PATCH','/suite/tenant/accounts/'+linked.id,{schoolId:b.school.id,active:true});
  await beta('POST','/suite/tenant/accounts/'+linked.id+'/reset',{schoolId:b.school.id});
  await learner('POST','/suite/tenant/accounts/'+linked.id+'/reset',{schoolId:b.school.id},403);
+
+ const demoAdmin=browser();await login(demoAdmin,demo.credential.adminEmail,demo.credential.plainPassword);await change(demoAdmin,demo.credential.plainPassword,'demo-admin-changed-password');await login(demoAdmin,demo.credential.adminEmail,'demo-admin-changed-password');
+ const demoWork=await demoAdmin('GET','/suite/tenant/workspace');
+ const newStudent={nisn:'NEW-ATOMIC-STUDENT',name:'New student',classGroup:'XI MIPA 1',gender:'P',parentName:'New guardian',parentPhone:'',email:'new-student@example.test',status:'Aktif'};
+ const pair=await demoAdmin('POST','/suite/tenant/directory/students',{schoolId:ds.id,version:demoWork.versions.students,record:newStudent,accounts:[{role:'STUDENT',fullName:newStudent.name,email:newStudent.email},{role:'PARENT',fullName:newStudent.parentName,email:'new-parent@example.test'}]},201);
+ assert.equal(pair.credentials.length,2);assert.equal(pair.record.gpa,0);
+ const pairAccounts=(await demoAdmin('GET','/suite/tenant/accounts')).filter(x=>x.personId===pair.record.id);assert.deepEqual(pairAccounts.map(x=>x.role).sort(),['parent','student']);
+ const parentCred=pair.credentials.find(x=>x.role==='PARENT'),parentBrowser=browser();await login(parentBrowser,parentCred.adminEmail,parentCred.plainPassword);await change(parentBrowser,parentCred.plainPassword,'parent-changed-password');await login(parentBrowser,parentCred.adminEmail,'parent-changed-password');const parentView=await parentBrowser('GET','/suite/portal/me');assert.equal(parentView.person.name,newStudent.name);await parentBrowser('GET','/suite/tenant/accounts',undefined,403);
+ const staffCreate=await demoAdmin('POST','/suite/tenant/directory/staff',{schoolId:ds.id,version:demoWork.versions.staff,record:{employeeId:'NEW-STAFF-ATOMIC',name:'New staff',division:'Tata Usaha',position:'Petugas',email:'new-staff@example.test',phone:'',shift:'Pagi (07.00–15.00)',status:'Aktif'},accounts:[{role:'STAFF',fullName:'New staff',email:'new-staff@example.test'}]},201);
+ assert.equal(staffCreate.credentials[0].role,'STAFF');
+ await beta('POST','/suite/tenant/directory/students',{schoolId:b.school.id,version:dw.versions.students,record:{...newStudent,nisn:'OVER-QUOTA'},accounts:[]},409);
 });
