@@ -121,7 +121,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
               0
             ) / myGrades.length
           ).toFixed(1)
-        : '90.0';
+        : '—';
     const completedModules = modules.filter((m) => m.completedByStudent).length;
 
     const todayRecord = attendance.find((r) => r.studentId === stuId && r.date === TODAY_ISO);
@@ -137,7 +137,8 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
       mySubmissions,
       myAvg,
       completedModules,
-      todayStatus: todayRecord?.status ?? 'Hadir',
+      todayStatus: todayRecord?.status ?? 'Belum tercatat',
+      attendanceRate: (()=>{const rows=attendance.filter(r=>r.studentId===stuId);return rows.length?(rows.filter(r=>r.status==='Hadir').length/rows.length*100).toFixed(1)+'%':'—';})(),
       todayNote: todayRecord?.note ?? '',
       unpaidBillsCount: unpaidBills.length,
       paidBillsCount: myBills.length - unpaidBills.length,
@@ -151,11 +152,11 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
   const activeLoansCount = bookLoans.filter((l) => l.status !== 'Dikembalikan').length;
 
   const todayScheduleSample = useMemo(() => {
-    const targetClass: ClassGroup = 'XI MIPA 1';
+    const day=new Intl.DateTimeFormat('id-ID',{weekday:'long',timeZone:'Asia/Jakarta'}).format(new Date());
     return schedule.slots
-      .filter((s) => s.day === 'Rabu' && s.classGroup === targetClass)
+      .filter((s) => s.day === day && (selectedClassFilter === 'Semua' || s.classGroup === selectedClassFilter))
       .sort((a, b) => a.periodIndex - b.periodIndex);
-  }, [schedule.slots]);
+  }, [schedule.slots, selectedClassFilter]);
 
   return (
     <div className="space-y-6">
@@ -368,7 +369,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
           <div className="bg-white border border-slate-200 rounded-lg p-5">
             <p className="text-xs text-slate-500">Kehadiran Semester Ini</p>
             <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums mt-2">
-              98,4%
+              {studentOverview.attendanceRate}
             </p>
             <p className="text-xs text-[#15803D] mt-1">
               Status hari ini: {studentOverview.todayStatus}
@@ -557,7 +558,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Jadwal Pelajaran Hari Ini — XI MIPA 1
+                Jadwal Pelajaran Hari Ini {selectedClassFilter === 'Semua' ? '' : '· '+selectedClassFilter}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Hasil penjadwalan otomatis · {schedule.teacherConflicts} bentrok guru
@@ -584,12 +585,13 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {todayScheduleSample.map((slot) => (
+                {!todayScheduleSample.length&&<tr><td colSpan={4} className="py-8 text-center text-xs text-slate-500">Tidak ada jadwal tercatat untuk hari ini.</td></tr>}
+                {todayScheduleSample.slice(0,12).map((slot) => (
                   <tr key={slot.id} className="hover:bg-slate-50/80">
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                       {slot.timeRange}
                     </td>
-                    <td className="py-2.5 pr-4 font-medium text-slate-900">{slot.subject}</td>
+                    <td className="py-2.5 pr-4 font-medium text-slate-900">{slot.subject}<small className="block text-xs text-slate-500">{slot.classGroup}</small></td>
                     <td className="py-2.5 pr-4 text-slate-600 text-xs">{slot.teacherName}</td>
                     <td className="py-2.5 text-right text-xs text-slate-600 whitespace-nowrap">
                       {slot.room}
