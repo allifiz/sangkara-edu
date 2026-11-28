@@ -31,6 +31,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ModuleContextBar } from './ModuleContextBar';
 import { useSaas } from '../../context/SaasContext';
 import { useSchool } from '../../context/SchoolContext';
 import { ROLE_PERSONAS } from '../../data/mockSchoolData';
@@ -974,7 +975,8 @@ export function InternalLayout() {
 
         {/* Active Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
-          {renderContent()}
+          {activeTab !== 'dashboard' && <ModuleContextBar tab={activeTab} title={TAB_TITLES[activeTab]} academicYear={academicCycle.academicYear} onHome={()=>setActiveTab('dashboard')}/>}
+          <div className="se-module-content" data-module={activeTab}>{renderContent()}</div>
         </main>
       </div>
 

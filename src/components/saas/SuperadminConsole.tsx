@@ -31,6 +31,7 @@ import {
   SchoolStatus,
   SchoolTenantProfile,
 } from '../../types/saas';
+import { PlatformInsights } from './PlatformInsights';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
 function slugifyClient(raw: string): string {
@@ -162,7 +163,7 @@ export function SuperadminConsole() {
     const suspended = superadminSchools.filter((s) => s.status === 'Suspended').length;
     const totalStudents = superadminSchools.reduce((sum, s) => sum + s.studentCount, 0);
     const totalQuota = superadminSchools.reduce((sum, s) => sum + s.studentQuota, 0);
-    const totalAdmins = superadminSchools.reduce((sum, s) => sum + (s.admins?.length ?? 0), 0);
+    const totalAdmins = superadminSchools.reduce((sum, s) => sum + (s.admins?.filter(a => a.role === 'admin' && a.isActive).length ?? 0), 0);
     return { total, active, trial, suspended, totalStudents, totalQuota, totalAdmins };
   }, [superadminSchools]);
 
@@ -643,8 +644,9 @@ export function SuperadminConsole() {
             </div>
           </div>
 
+          {activeSection === 'tenants' && <PlatformInsights schools={superadminSchools} audits={platformAuditLogs} onFilter={(status) => setStatusFilter(status)} onAudit={() => setActiveSection('audits')}/>}
           {activeSection === 'tenants' ? (
-            <section className="space-y-4">
+            <section className="space-y-4" id="tenant-directory"><div className="se-directory-title"><div><p>INSTITUSI</p><h2>Direktori sekolah</h2></div><span>{filteredSchools.length} hasil</span></div>
               {/* Filter Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-md">

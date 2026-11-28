@@ -13,6 +13,7 @@ import './index.css';
 import './suite.css';
 import './product.css';
 import './refinement.css';
+import './experience.css';
 export async function api(path,method='GET',body){
  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
  const data=await res.json().catch(()=>({error:'Respons server tidak valid'}));if(!res.ok)throw Object.assign(new Error(data.error||'Permintaan gagal'),{status:res.status});return data;
