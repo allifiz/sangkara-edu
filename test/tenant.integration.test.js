@@ -117,4 +117,18 @@ test('platform auth, two isolated schools, quota, reset, suspend and impersonati
  await owner('POST','/suite/billing/'+ds.id+'/'+bill.id+'/paid',{reference:'TEST-ONLY'});
  assert.equal((await owner('GET','/suite/billing')).find(s=>s.schoolId===ds.id).invoices[0].status,'PAID');
  await learner('GET','/suite/billing',undefined,403);
+
+ await learner('POST','/suite/portal/attendance',{studentId:bw.workspace.students[0].id,date:'2026-11-25',status:'Hadir'},403);
+ await learner('POST','/suite/portal/grades',{studentId:bw.workspace.students[0].id,component:'uts',value:100},403);
+ await learner('POST','/suite/portal/submissions',{assignmentId:'not-in-class',fileName:'test.pdf',referenceLink:'https://example.test/test.pdf'},403);
+ await learner('POST','/suite/portal/letters',{type:'Surat Keterangan Siswa Aktif',purpose:'Test only'},201);
+ assert.equal((await learner('GET','/suite/portal/me')).sections.officialLetters.length,1);
+ // Student exam questions never contain the correct index; final score comes from server.
+ const fresh=await beta('GET','/suite/tenant/workspace');
+ const ex={id:'test-exam',title:'Synthetic Exam',subject:'Matematika',classGroup:fresh.workspace.students[0].classGroup,teacherName:'Test teacher',durationMinutes:5,targetGradeComponent:'uts',status:'Aktif',questions:[{id:'q1',prompt:'1+1?',options:['1','2'],correctIndex:1}]};
+ await beta('PUT','/suite/tenant/workspace',{schoolId:b.school.id,changes:{cbtExams:{version:fresh.versions.cbtExams,state:[ex]}}});
+ const exam=await learner('POST','/suite/portal/exams/test-exam/start');assert.equal('correctIndex' in exam.questions[0],false);
+ const score=await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]});assert.equal(score.score,100);
+ await learner('POST','/suite/portal/exams/test-exam/submit',{answers:[1]},409);
+ assert.equal((await learner('GET','/suite/portal/me')).sections.grades[0].uts,100);
 });
