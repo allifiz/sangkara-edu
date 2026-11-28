@@ -84,6 +84,17 @@ async function issueAccount(tx,s,input,passwordHash){
 const limited=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false});
 const publicArticle=a=>({id:a.id,slug:a.slug,title:a.title,subtitle:a.subtitle,category:a.category,author:a.author,publishedAt:a.publishedAt,imageUrl:a.imageUrl,body:Array.isArray(a.body)?a.body.filter(x=>typeof x==='string'):[],comments:Array.isArray(a.comments)?a.comments.map(c=>({id:c.id,author:c.author,content:c.content,createdAt:c.createdAt})):[]});
 function publicProfile(s){return {id:s.id,slug:s.slug,name:s.name,level:s.level,address:s.address,email:s.email,accentColor:s.accentColor,status:s.status,phone:s.phone,principalName:s.principalName,accreditation:s.accreditation,demo:s.demo};}
+async function actorScope(tx,u,roles){
+ if(!roles.includes(u.role)||!u.schoolId)throw err(403,'Peran tidak diizinkan');
+ const s=available(await getSchool(tx,u.schoolId)),all=await stateRows(tx,s.id),personId=all.get('account:'+u.id)?.state?.personId;
+ const get=k=>all.get(prefix+k)?.state??[],getRow=k=>all.get(prefix+k);
+ const key=u.role==='TEACHER'?'teachers':u.role==='STAFF'?'staff':'students';
+ const person=get(key).find(x=>x.id===personId);if(!person)throw err(403,'Identitas akun belum terhubung');
+ return {s,person,get,getRow,all};
+}
+function teacherClasses(scope){return new Set([scope.person.homeroomClass,...(scope.get('schedule').slots??[]).filter(x=>x.teacherId===scope.person.id).map(x=>x.classGroup)].filter(Boolean));}
+function isoDate(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jakarta'});}
+async function replaceRows(tx,scope,key,next){const r=scope.getRow(key);if(!r)throw err(409,'Modul belum tersedia');return save(tx,scope.s.id,r.key,next,r.version);}
 export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  const admin=[auth,ready,superadmin],schoolAdmin=[auth,ready,tenant];
  app.get('/api/suite/directory',async(req,res)=>{const list=await db.select().from(schools).where(eq(schools.status,'ACTIVE'));res.json(await Promise.all(list.map(async s=>publicProfile(await profile(db,s)))));});
@@ -183,13 +194,84 @@ export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  out.person={name:student.name,nisn:student.nisn,classGroup:student.classGroup};
  for(const k of ['attendance','grades','p5Assessments','tuitionBills','submissions','officialLetters'])out.sections[k]=get(k).filter(x=>x.studentId===student.id);
  out.sections.assignments=get('assignments').filter(x=>x.classGroup===student.classGroup);
+ if(u.role==='STUDENT')out.exams=get('cbtExams').filter(x=>x.status==='Aktif'&&x.classGroup===student.classGroup).map(x=>({id:x.id,title:x.title,subject:x.subject,durationMinutes:x.durationMinutes,completed:get('cbtAttempts').some(a=>a.examId===x.id&&a.studentId===student.id)}));
+ out.sections.cbtAttempts=get('cbtAttempts').filter(x=>x.studentId===student.id);
  out.sections.schedule=(get('schedule').slots??[]).filter(x=>x.classGroup===student.classGroup);
  out.sections.announcements=announcements.filter(x=>['Seluruh Civitas','Siswa & Orang Tua',student.classGroup].includes(x.audience));
  }else if(u.role==='TEACHER'){
  const teacher=get('teachers').find(x=>x.id===link);if(!teacher)throw err(403,'Data guru tidak tersedia');
- out.person={name:teacher.name,subject:teacher.subject};out.sections.schedule=(get('schedule').slots??[]).filter(x=>x.teacherId===link);out.sections.assignments=get('assignments').filter(x=>x.teacherName===teacher.name&&x.subject===teacher.subject);out.sections.lessonPlans=get('lessonPlans').filter(x=>x.teacherName===teacher.name&&x.subject===teacher.subject);out.sections.announcements=announcements.filter(x=>['Seluruh Civitas','Khusus Guru & Staf'].includes(x.audience));
+ out.person={name:teacher.name,subject:teacher.subject};const assigned=teacherClasses({person:teacher,get});out.assignedStudents=get('students').filter(x=>assigned.has(x.classGroup)&&x.status==='Aktif').map(x=>({id:x.id,name:x.name,classGroup:x.classGroup}));out.sections.schedule=(get('schedule').slots??[]).filter(x=>x.teacherId===link);out.sections.assignments=get('assignments').filter(x=>x.teacherName===teacher.name&&x.subject===teacher.subject);out.sections.lessonPlans=get('lessonPlans').filter(x=>x.teacherName===teacher.name&&x.subject===teacher.subject);out.sections.announcements=announcements.filter(x=>['Seluruh Civitas','Khusus Guru & Staf'].includes(x.audience));
  }else{const staff=get('staff').find(x=>x.id===link);if(!staff)throw err(403,'Data staf tidak tersedia');out.person={name:staff.name,division:staff.division};out.sections.announcements=announcements.filter(x=>['Seluruh Civitas','Khusus Guru & Staf'].includes(x.audience));}
  res.json(out);
+ });
+ app.post('/api/suite/portal/attendance',auth,ready,async(req,res)=>{
+ const input=z.object({studentId:str(100),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),status:z.enum(['Hadir','Izin','Sakit','Alpa']),note:z.string().max(500).default('')}).strict().parse(req.body);
+ if(input.date>isoDate())throw err(400,'Tanggal presensi tidak boleh di masa depan');
+ await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['TEACHER']),student=sc.get('students').find(x=>x.id===input.studentId&&x.status==='Aktif');
+ if(!student||!teacherClasses(sc).has(student.classGroup))throw err(403,'Siswa bukan kelas yang ditugaskan');
+ const list=sc.get('attendance'),match=x=>x.studentId===student.id&&x.date===input.date;
+ const existing=list.find(match),record={id:existing?.id??randomUUID(),date:input.date,studentId:student.id,classGroup:student.classGroup,status:input.status,note:input.note,updatedAt:new Date().toISOString()};
+ await replaceRows(tx,sc,'attendance',[...list.filter(x=>!match(x)),record]);await log(tx,req.identity.user.id,sc.s.id,'TEACHER_ATTENDANCE_UPDATED');
+ });res.json({ok:true});
+ });
+ app.post('/api/suite/portal/grades',auth,ready,async(req,res)=>{
+ const input=z.object({studentId:str(100),component:z.enum(['tugas','uts','uas']),value:z.number().min(0).max(100)}).strict().parse(req.body);
+ await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['TEACHER']),student=sc.get('students').find(x=>x.id===input.studentId&&x.status==='Aktif');
+ if(!student||!teacherClasses(sc).has(student.classGroup)||!sc.person.subject)throw err(403,'Siswa bukan kelas yang ditugaskan');
+ const list=sc.get('grades'),match=x=>x.studentId===student.id&&x.subject===sc.person.subject;
+ const old=list.find(match),record={id:old?.id??randomUUID(),studentId:student.id,classGroup:student.classGroup,subject:sc.person.subject,tugas:old?.tugas??0,uts:old?.uts??0,uas:old?.uas??0,[input.component]:input.value};
+ await replaceRows(tx,sc,'grades',[...list.filter(x=>!match(x)),record]);await log(tx,req.identity.user.id,sc.s.id,'TEACHER_GRADE_UPDATED');
+ });res.json({ok:true});
+ });
+ app.post('/api/suite/portal/submissions',auth,ready,async(req,res)=>{
+ const input=z.object({assignmentId:str(100),fileName:str(150),referenceLink:z.string().url().max(1000).refine(x=>x.startsWith('https://')),notes:z.string().max(1000).default('')}).strict().parse(req.body);
+ await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['STUDENT']),assignment=sc.get('assignments').find(x=>x.id===input.assignmentId&&x.classGroup===sc.person.classGroup);
+ if(!assignment)throw err(403,'Tugas tidak tersedia untuk akun ini');
+ const list=sc.get('submissions'),match=x=>x.assignmentId===input.assignmentId&&x.studentId===sc.person.id;
+ const old=list.find(match);if(old?.status==='Dinilai')throw err(409,'Tugas sudah dinilai');
+ const record={...input,id:old?.id??randomUUID(),studentId:sc.person.id,studentName:sc.person.name,classGroup:sc.person.classGroup,submittedAt:new Date().toISOString(),status:'Terkumpul'};
+ await replaceRows(tx,sc,'submissions',[...list.filter(x=>!match(x)),record]);await log(tx,req.identity.user.id,sc.s.id,'STUDENT_ASSIGNMENT_SUBMITTED');
+ });res.status(201).json({ok:true});
+ });
+ app.post('/api/suite/portal/letters',auth,ready,async(req,res)=>{
+ const input=z.object({type:z.enum(['Surat Keterangan Siswa Aktif','Surat Pengantar Lomba','Surat Izin Orang Tua','Surat Keterangan Lulus (SKL)']),purpose:str(500)}).strict().parse(req.body);
+ await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['STUDENT','PARENT']),list=sc.get('officialLetters');
+ const record={...input,id:randomUUID(),letterNumber:'REQ-'+randomUUID().slice(0,12).toUpperCase(),studentId:sc.person.id,studentName:sc.person.name,classGroup:sc.person.classGroup,requestedBy:req.identity.user.name,requestedAt:new Date().toISOString(),status:'Menunggu Persetujuan',signedBy:''};
+ await replaceRows(tx,sc,'officialLetters',[record,...list]);await log(tx,req.identity.user.id,sc.s.id,'LETTER_REQUESTED');
+ });res.status(201).json({ok:true});
+ });
+ app.post('/api/suite/portal/exams/:id/start',auth,ready,async(req,res)=>{
+ const examId=str(100).parse(req.params.id);
+ const result=await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['STUDENT']),exam=sc.get('cbtExams').find(x=>x.id===examId&&x.status==='Aktif'&&x.classGroup===sc.person.classGroup);
+ if(!exam||!Array.isArray(exam.questions)||!exam.questions.length||!Number.isFinite(exam.durationMinutes)||exam.durationMinutes<1||exam.durationMinutes>180)throw err(403,'Ujian tidak tersedia');
+ if(sc.get('cbtAttempts').some(x=>x.examId===examId&&x.studentId===sc.person.id))throw err(409,'Ujian telah dikerjakan');
+ const key='exam-run:'+examId+':'+sc.person.id;const existing=sc.all.get(key);
+ const now=Date.now(),run=existing?.state??{startedAt:now,deadline:now+exam.durationMinutes*60000,examVersion:sc.getRow('cbtExams').version};
+ if(now>run.deadline)throw err(409,'Waktu ujian telah habis');
+ if(run.examVersion!==sc.getRow('cbtExams').version)throw err(409,'Soal telah berubah; hubungi guru');
+ if(!existing)await save(tx,sc.s.id,key,run);
+ return {examId,title:exam.title,deadline:run.deadline,questions:exam.questions.map(q=>({id:q.id,prompt:q.prompt,options:q.options}))};
+ });res.json(result);
+ });
+ app.post('/api/suite/portal/exams/:id/submit',auth,ready,async(req,res)=>{
+ const examId=str(100).parse(req.params.id),input=z.object({answers:z.array(z.number().int().min(0)).min(1).max(200)}).strict().parse(req.body);
+ const result=await db.transaction(async tx=>{
+ const sc=await actorScope(tx,req.identity.user,['STUDENT']),exam=sc.get('cbtExams').find(x=>x.id===examId&&x.status==='Aktif'&&x.classGroup===sc.person.classGroup);
+ const run=sc.all.get('exam-run:'+examId+':'+sc.person.id)?.state;
+ if(!exam||!run||Date.now()>run.deadline||run.examVersion!==sc.getRow('cbtExams').version)throw err(409,'Sesi ujian tidak berlaku');
+ const list=sc.get('cbtAttempts');if(list.some(x=>x.examId===examId&&x.studentId===sc.person.id))throw err(409,'Ujian telah dikumpulkan');
+ if(input.answers.length!==exam.questions.length||input.answers.some((x,i)=>x>=exam.questions[i].options.length))throw err(400,'Jawaban tidak valid');
+ const correctCount=input.answers.filter((x,i)=>x===exam.questions[i].correctIndex).length,totalQuestions=exam.questions.length,score=Math.round(correctCount/totalQuestions*100);
+ const record={id:randomUUID(),examId,studentId:sc.person.id,studentName:sc.person.name,classGroup:sc.person.classGroup,score,correctCount,totalQuestions,submittedAt:new Date().toISOString()};
+ await replaceRows(tx,sc,'cbtAttempts',[record,...list]);const grades=sc.get('grades'),match=x=>x.studentId===sc.person.id&&x.subject===exam.subject,old=grades.find(match);
+ if(['tugas','uts','uas'].includes(exam.targetGradeComponent)){const grade={id:old?.id??randomUUID(),studentId:sc.person.id,classGroup:sc.person.classGroup,subject:exam.subject,tugas:old?.tugas??0,uts:old?.uts??0,uas:old?.uas??0,[exam.targetGradeComponent]:score};await replaceRows(tx,sc,'grades',[...grades.filter(x=>!match(x)),grade]);}
+ await log(tx,req.identity.user.id,sc.s.id,'CBT_SUBMITTED');return {score,totalQuestions};
+ });res.json(result);
  });
  app.get('/api/suite/billing',...admin,async(req,res)=>{const list=await db.select().from(schools);res.json(await Promise.all(list.map(async s=>({schoolId:s.id,name:s.name,plan:s.plan,invoices:(await row(db,s.id,'platform:invoices'))?.state??[]}))));});
  app.post('/api/suite/billing/:id',...admin,async(req,res)=>{
