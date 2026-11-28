@@ -231,6 +231,7 @@ export interface SchoolProviderProps {
   initialWorkspace?: Record<string, unknown> | null;
   initialPortalMode?: PortalMode;
   initialRole?: UserRole;
+  initialTab?: InternalTab;
   isAuthenticatedTenant?: boolean;
   onRequireTenantAuth?: () => void;
   onWorkspaceChange?: (next: Record<string, unknown>) => void;
@@ -425,6 +426,7 @@ export function SchoolProvider({
   initialWorkspace = null,
   initialPortalMode = 'public',
   initialRole = 'admin',
+  initialTab = 'dashboard',
   isAuthenticatedTenant = false,
   onRequireTenantAuth,
   onWorkspaceChange,
@@ -440,7 +442,7 @@ export function SchoolProvider({
   const [portalMode, setPortalModeRaw] = useState<PortalMode>(initialPortalMode);
   const [activeRole] = useState<UserRole>(initialRole);
   const setActiveRole = (_role: UserRole) => {};
-  const [activeTab, setActiveTab] = useState<InternalTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<InternalTab>(initialTab);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
   const hasMountedRef = useRef(false);

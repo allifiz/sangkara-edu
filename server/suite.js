@@ -65,7 +65,7 @@ async function stateRows(tx,schoolId){return new Map((await tx.select().from(mod
 async function profile(tx,s,includeAccounts=false){
  const all=await stateRows(tx,s.id),meta=all.get('platform:profile')?.state??{},stats=await tx.select({n:count()}).from(students).where(eq(students.schoolId,s.id));
  const result={id:s.id,slug:s.slug,name:s.name,level:s.level,address:s.address,email:s.email,accentColor:s.accent,planTier:s.plan,studentQuota:s.quota,status:statusLabel[s.status],phone:meta.phone||'',principalName:meta.principalName||'',accreditation:meta.accreditation||'',studentCount:stats[0].n,teacherCount:all.get(prefix+'teachers')?.state?.length??0,articleCount:all.get(prefix+'articles')?.state?.length??0,createdAt:new Date(s.createdAt).toISOString(),updatedAt:new Date(Math.max(s.createdAt,...[...all.values()].map(r=>r.updatedAt))).toISOString(),demo:all.get('platform:demo')?.state?.enabled??false};
- if(includeAccounts)result.admins=(await tx.select({id:users.id,schoolId:users.schoolId,fullName:users.name,email:users.email,role:users.role,isActive:users.active,lastLoginAt:users.lastLogin,createdAt:users.createdAt}).from(users).where(eq(users.schoolId,s.id))).map(u=>({...u,role:({SCHOOL_ADMIN:'admin',TEACHER:'teacher',STUDENT:'student',PARENT:'parent',STAFF:'staff'})[u.role],createdAt:new Date(u.createdAt).toISOString(),lastLoginAt:u.lastLoginAt?new Date(u.lastLoginAt).toISOString():null}));
+ if(includeAccounts)result.admins=(await tx.select({id:users.id,schoolId:users.schoolId,fullName:users.name,email:users.email,role:users.role,isActive:users.active,lastLoginAt:users.lastLogin,createdAt:users.createdAt}).from(users).where(eq(users.schoolId,s.id))).map(u=>({...u,role:({SCHOOL_ADMIN:'admin',TEACHER:'teacher',STUDENT:'student',PARENT:'parent',STAFF:'staff'})[u.role],personId:all.get('account:'+u.id)?.state?.personId??null,createdAt:new Date(u.createdAt).toISOString(),lastLoginAt:u.lastLoginAt?new Date(u.lastLoginAt).toISOString():null}));
  return result;
 }
 const handoff=(s,u,password,isReset=false)=>({schoolName:s.name,schoolSlug:s.slug,adminName:u.name,adminEmail:u.email,plainPassword:password,isReset});
@@ -76,12 +76,21 @@ async function issueAccount(tx,s,input,passwordHash){
  if(input.role!=='SCHOOL_ADMIN'){
  const data=all.get(prefix+({TEACHER:'teachers',STAFF:'staff',STUDENT:'students',PARENT:'students'})[input.role])?.state??[];
  if(!input.personId||!data.some(x=>x.id===input.personId))throw err(400,'Pilih identitas yang ada di sekolah ini');
+ const existing=await tx.select({id:users.id}).from(users).where(and(eq(users.schoolId,s.id),eq(users.role,input.role)));
+ if(existing.some(u=>all.get('account:'+u.id)?.state?.personId===input.personId))throw err(409,'Identitas ini sudah memiliki akun untuk peran tersebut');
  }
  const u={id:randomUUID(),schoolId:s.id,name:input.fullName,email:input.email,role:input.role,passwordHash,createdAt:Date.now()};
  await tx.insert(users).values(u);
  if(input.role!=='SCHOOL_ADMIN'&&input.personId)await put(tx,s.id,'account:'+u.id,{personId:input.personId});
  return u;
 }
+const directoryShapes={
+ students:studentShape.omit({id:true,attendanceRate:true,gpa:true}),
+ teachers:z.object({nip:str(50),name:str(),subject:str(),education:str(),email:z.string().max(254),phone:z.string().max(50),weeklyHours:z.number().int().min(0).max(168),status:z.enum(['Tetap','Honorer'])}).strict(),
+ staff:z.object({employeeId:str(50),name:str(),division:z.enum(['Tata Usaha','Perpustakaan','Laboratorium','Bimbingan Konseling','Sarana Prasarana','Keuangan']),position:str(),email:z.string().max(254),phone:z.string().max(50),shift:z.enum(['Pagi (07.00–15.00)','Siang (09.00–17.00)']),status:z.enum(['Aktif','Cuti'])}).strict()
+};
+const directoryAccount=z.object({role:z.enum(['TEACHER','STUDENT','PARENT','STAFF']),email,fullName:str()}).strict();
+const directoryRoles={students:['STUDENT','PARENT'],teachers:['TEACHER'],staff:['STAFF']};
 const limited=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:true,legacyHeaders:false});
 const publicArticle=a=>({id:a.id,slug:a.slug,title:a.title,subtitle:a.subtitle,category:a.category,author:a.author,publishedAt:a.publishedAt,imageUrl:a.imageUrl,body:Array.isArray(a.body)?a.body.filter(x=>typeof x==='string'):[],comments:Array.isArray(a.comments)?a.comments.map(c=>({id:c.id,author:c.author,content:c.content,createdAt:c.createdAt})):[]});
 function publicProfile(s){return {id:s.id,slug:s.slug,name:s.name,level:s.level,address:s.address,email:s.email,accentColor:s.accentColor,status:s.status,phone:s.phone,principalName:s.principalName,accreditation:s.accreditation,demo:s.demo};}
@@ -159,9 +168,45 @@ export function registerSuite(app,{auth,ready,superadmin,tenant,log}){
  });
  app.get('/api/suite/tenant/accounts',...schoolAdmin,async(req,res)=>res.json((await profile(db,req.school,true)).admins));
  app.post('/api/suite/tenant/accounts',...schoolAdmin,async(req,res)=>{
- const input=userInput.parse(req.body);if(input.role==='SCHOOL_ADMIN')throw err(403,'Hanya Superadmin dapat menerbitkan admin sekolah');
+ const input=userInput.extend({schoolId:id.optional()}).strict().parse(req.body);if(input.schoolId&&input.schoolId!==req.school.id)throw err(403,'Sesi tenant telah berubah');if(input.role==='SCHOOL_ADMIN')throw err(403,'Hanya Superadmin dapat menerbitkan admin sekolah');
  const password=initialPassword(),hash=await hashPassword(password);
  const credential=await db.transaction(async tx=>{const s=available(await getSchool(tx,req.school.id)),u=await issueAccount(tx,s,input,hash);await log(tx,req.identity.user.id,s.id,'ACCOUNT_CREATED');return handoff(s,u,password);});res.status(201).json({credential});
+ });
+ app.post('/api/suite/tenant/directory/:kind',...schoolAdmin,async(req,res)=>{
+ const kind=z.enum(['students','teachers','staff']).parse(req.params.kind);
+ const input=z.object({schoolId:id,version:z.number().int().positive(),record:z.unknown(),accounts:z.array(directoryAccount).max(2).default([])}).strict().parse(req.body);
+ if(input.schoolId!==req.school.id)throw err(403,'Sesi tenant telah berubah');
+ if(input.accounts.some(a=>!directoryRoles[kind].includes(a.role))||new Set(input.accounts.map(a=>a.role)).size!==input.accounts.length||new Set(input.accounts.map(a=>a.email)).size!==input.accounts.length)throw err(400,'Peran atau email akun tidak valid');
+ const data=directoryShapes[kind].parse(input.record);
+ const prepared=await Promise.all(input.accounts.map(async a=>{const password=initialPassword();return {...a,password,hash:await hashPassword(password)};}));
+ const result=await db.transaction(async tx=>{
+ const school=available(await getSchool(tx,req.school.id)),r=await row(tx,school.id,prefix+kind);
+ if(!r||r.version!==input.version)throw err(409,'Direktori berubah. Muat ulang sebelum menyimpan.');
+ const identifier=kind==='students'?'nisn':kind==='teachers'?'nip':'employeeId';
+ if(r.state.some(x=>x[identifier]===data[identifier]))throw err(409,'Nomor identitas sudah digunakan');
+ if(kind==='students'&&r.state.length>=school.quota)throw err(409,'Kuota siswa penuh');
+ if(r.state.length>=10000&&kind!=='students')throw err(409,'Kapasitas direktori tercapai');
+ const record={...data,id:randomUUID(),...(kind==='students'?{attendanceRate:0,gpa:0}:{})};
+ const next=[record,...r.state];
+ if(kind==='students')await reconcileStudents(tx,school.id,r.state,next,school.quota);
+ const version=await save(tx,school.id,r.key,next,r.version),credentials=[];
+ for(const a of prepared){const u=await issueAccount(tx,school,{role:a.role,fullName:a.fullName,email:a.email,personId:record.id},a.hash);credentials.push({...handoff(school,u,a.password),role:a.role});await log(tx,req.identity.user.id,school.id,'ACCOUNT_CREATED');}
+ await log(tx,req.identity.user.id,school.id,'DIRECTORY_PERSON_CREATED');
+ return {state:next,version,record,credentials};
+ });res.status(201).json(result);
+ });
+ app.post('/api/suite/tenant/accounts/:uid/reset',...schoolAdmin,async(req,res)=>{
+ const uid=id.parse(req.params.uid),{schoolId}=z.object({schoolId:id}).strict().parse(req.body);
+ if(schoolId!==req.school.id)throw err(403,'Sesi tenant telah berubah');
+ const password=initialPassword(),hash=await hashPassword(password);
+ const credential=await db.transaction(async tx=>{const s=available(await getSchool(tx,schoolId));const [u]=await tx.select().from(users).where(and(eq(users.id,uid),eq(users.schoolId,s.id)));if(!u||!['TEACHER','STUDENT','PARENT','STAFF'].includes(u.role))throw err(404,'Akun tidak ditemukan');await tx.update(users).set({passwordHash:hash,mustChange:true}).where(eq(users.id,u.id));await tx.delete(sessions).where(eq(sessions.userId,u.id));await log(tx,req.identity.user.id,s.id,'ACCOUNT_RESET');return {...handoff(s,u,password,true),role:u.role};});res.json({credential});
+ });
+ app.patch('/api/suite/tenant/accounts/:uid',...schoolAdmin,async(req,res)=>{
+ const uid=id.parse(req.params.uid),{schoolId,active}=z.object({schoolId:id,active:z.boolean()}).strict().parse(req.body);
+ if(schoolId!==req.school.id)throw err(403,'Sesi tenant telah berubah');
+ await db.transaction(async tx=>{const s=available(await getSchool(tx,schoolId));const [u]=await tx.select().from(users).where(and(eq(users.id,uid),eq(users.schoolId,s.id)));if(!u||!['TEACHER','STUDENT','PARENT','STAFF'].includes(u.role))throw err(404,'Akun tidak ditemukan');
+ if(active){const all=await stateRows(tx,s.id),personId=all.get('account:'+u.id)?.state?.personId,kind=u.role==='TEACHER'?'teachers':u.role==='STAFF'?'staff':'students';if(!personId||!all.get(prefix+kind)?.state?.some(x=>x.id===personId))throw err(409,'Identitas akun tidak tersedia');}
+ await tx.update(users).set({active}).where(eq(users.id,u.id));await tx.delete(sessions).where(eq(sessions.userId,u.id));await log(tx,req.identity.user.id,s.id,active?'ACCOUNT_ACTIVATED':'ACCOUNT_DEACTIVATED');});res.json({ok:true});
  });
  app.post('/api/suite/tenant/initialize',...schoolAdmin,async(req,res)=>{
  await db.transaction(async tx=>{const s=available(await getSchool(tx,req.school.id)),meta=(await row(tx,s.id,'platform:profile'))?.state??{};await init(tx,s,meta,s.slug==='sma-cendekia');});res.json({ok:true});

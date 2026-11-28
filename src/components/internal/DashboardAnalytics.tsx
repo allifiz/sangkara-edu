@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import { ArrowUpRight, Bell, CreditCard } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
-import { ROLE_PERSONAS, TODAY_ISO, WEEKLY_ATTENDANCE_TREND } from '../../data/mockSchoolData';
+import { ROLE_PERSONAS } from '../../data/mockSchoolData';
 import { ClassGroup } from '../../types/school';
 import { CLASS_GROUPS } from '../../utils/scheduleGenerator';
 import { isAnnouncementVisibleForRole } from './AnnouncementsCounselingView';
@@ -21,6 +21,8 @@ interface DashboardAnalyticsProps {
   onOpenIdCard?: (studentId?: string) => void;
 }
 
+const dateInJakarta=(date:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+const TODAY_ISO=dateInJakarta(new Date());
 export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
   const {
     activeRole,
@@ -54,7 +56,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
   // Live attendance metrics for today
   const todayStats = useMemo(() => {
     const todayRecords = attendance.filter((r) => r.date === TODAY_ISO);
-    const total = students.length || 1;
+    const total = students.length;
     const hadir = todayRecords.filter((r) => r.status === 'Hadir').length;
     const izin = todayRecords.filter((r) => r.status === 'Izin').length;
     const sakit = todayRecords.filter((r) => r.status === 'Sakit').length;
@@ -65,10 +67,11 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
       sakit,
       alpa,
       total,
-      rate: ((hadir / total) * 100).toFixed(1),
+      rate: (total ? hadir / total * 100 : 0).toFixed(1),
     };
   }, [attendance, students.length]);
 
+  const weeklyAttendance = useMemo(() => Array.from({length:7},(_,i)=>{const date=new Date(Date.now()-(6-i)*86400000);const records=attendance.filter(r=>r.date===dateInJakarta(date));return {day:new Intl.DateTimeFormat('id-ID',{weekday:'short',timeZone:'Asia/Jakarta'}).format(date),hadir:records.length?Math.round(records.filter(r=>r.status==='Hadir').length/records.length*1000)/10:null};}),[attendance]);
   // Live academic performance by subject (recalculates when grades change!)
   const subjectPerformance = useMemo(() => {
     const filtered =
@@ -118,7 +121,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
               0
             ) / myGrades.length
           ).toFixed(1)
-        : '90.0';
+        : '—';
     const completedModules = modules.filter((m) => m.completedByStudent).length;
 
     const todayRecord = attendance.find((r) => r.studentId === stuId && r.date === TODAY_ISO);
@@ -134,7 +137,8 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
       mySubmissions,
       myAvg,
       completedModules,
-      todayStatus: todayRecord?.status ?? 'Hadir',
+      todayStatus: todayRecord?.status ?? 'Belum tercatat',
+      attendanceRate: (()=>{const rows=attendance.filter(r=>r.studentId===stuId);return rows.length?(rows.filter(r=>r.status==='Hadir').length/rows.length*100).toFixed(1)+'%':'—';})(),
       todayNote: todayRecord?.note ?? '',
       unpaidBillsCount: unpaidBills.length,
       paidBillsCount: myBills.length - unpaidBills.length,
@@ -148,11 +152,11 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
   const activeLoansCount = bookLoans.filter((l) => l.status !== 'Dikembalikan').length;
 
   const todayScheduleSample = useMemo(() => {
-    const targetClass: ClassGroup = 'XI MIPA 1';
+    const day=new Intl.DateTimeFormat('id-ID',{weekday:'long',timeZone:'Asia/Jakarta'}).format(new Date());
     return schedule.slots
-      .filter((s) => s.day === 'Rabu' && s.classGroup === targetClass)
+      .filter((s) => s.day === day && (selectedClassFilter === 'Semua' || s.classGroup === selectedClassFilter))
       .sort((a, b) => a.periodIndex - b.periodIndex);
-  }, [schedule.slots]);
+  }, [schedule.slots, selectedClassFilter]);
 
   return (
     <div className="space-y-6">
@@ -202,7 +206,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
           <p className="text-xs text-slate-500">
-            Semester {academicCycle.semester} {academicCycle.academicYear} · Rabu, 25 November 2026
+            Semester {academicCycle.semester} {academicCycle.academicYear} · {new Intl.DateTimeFormat('id-ID',{dateStyle:'full',timeZone:'Asia/Jakarta'}).format(new Date())}
           </p>
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight mt-1">
             {activeRole === 'parent'
@@ -211,7 +215,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
               ? `Ringkasan Belajar, ${ROLE_PERSONAS.student.name}`
               : activeRole === 'teacher'
               ? `Dashboard Pengajaran — ${ROLE_PERSONAS.teacher.name}`
-              : 'Dashboard Analitik Akademik & Operasional'}
+              : 'Ringkasan akademik & operasional'}
           </h1>
         </div>
 
@@ -365,7 +369,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
           <div className="bg-white border border-slate-200 rounded-lg p-5">
             <p className="text-xs text-slate-500">Kehadiran Semester Ini</p>
             <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums mt-2">
-              98,4%
+              {studentOverview.attendanceRate}
             </p>
             <p className="text-xs text-[#15803D] mt-1">
               Status hari ini: {studentOverview.todayStatus}
@@ -496,14 +500,14 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
               Tren Kehadiran Mingguan (%)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Persentase kehadiran siswa seluruh tingkat (Senin–Jumat)
+              Persentase hadir dari presensi tercatat dalam tujuh hari terakhir
             </p>
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            {!weeklyAttendance.some(d=>d.hadir!==null)?<div className="se-empty h-full"><strong>Belum ada presensi tercatat</strong><p>Tren akan muncul setelah presensi diisi.</p></div>:<ResponsiveContainer width="100%" height="100%">
               <AreaChart
-                data={WEEKLY_ATTENDANCE_TREND}
+                data={weeklyAttendance}
                 margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
               >
                 <defs>
@@ -520,7 +524,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
                   tickLine={false}
                 />
                 <YAxis
-                  domain={[90, 100]}
+                  domain={[0, 100]}
                   tick={{ fill: '#64748B', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
@@ -543,7 +547,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
                   fill="url(#hadirFill)"
                 />
               </AreaChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer>}
           </div>
         </div>
       </div>
@@ -554,7 +558,7 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Jadwal Pelajaran Hari Ini — XI MIPA 1
+                Jadwal Pelajaran Hari Ini {selectedClassFilter === 'Semua' ? '' : '· '+selectedClassFilter}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Hasil penjadwalan otomatis · {schedule.teacherConflicts} bentrok guru
@@ -581,12 +585,13 @@ export function DashboardAnalytics({ onOpenIdCard }: DashboardAnalyticsProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {todayScheduleSample.map((slot) => (
+                {!todayScheduleSample.length&&<tr><td colSpan={4} className="py-8 text-center text-xs text-slate-500">Tidak ada jadwal tercatat untuk hari ini.</td></tr>}
+                {todayScheduleSample.slice(0,12).map((slot) => (
                   <tr key={slot.id} className="hover:bg-slate-50/80">
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                       {slot.timeRange}
                     </td>
-                    <td className="py-2.5 pr-4 font-medium text-slate-900">{slot.subject}</td>
+                    <td className="py-2.5 pr-4 font-medium text-slate-900">{slot.subject}<small className="block text-xs text-slate-500">{slot.classGroup}</small></td>
                     <td className="py-2.5 pr-4 text-slate-600 text-xs">{slot.teacherName}</td>
                     <td className="py-2.5 text-right text-xs text-slate-600 whitespace-nowrap">
                       {slot.room}
